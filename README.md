@@ -26,6 +26,7 @@ alike, there or not, for whoever your own code does not let in:
 | JavaScript and TypeScript | [`js`](js): `npm install site-paths` | Express, Hono, Next.js, anything on `Request` and `Response`. It holds the check as well |
 | Python | [`python`](python): `pip install site-paths` | FastAPI and Starlette, Flask, Django |
 | Ruby | [`ruby`](ruby): `gem "site_paths"` | Rails, Sinatra, anything on Rack |
+| Rust | [`rust`](rust): `site-paths` with the feature `axum` or `actix` | axum, actix-web |
 | Go | [`site-paths-go`](https://github.com/webodik/site-paths-go): `go get github.com/webodik/site-paths-go` | `net/http`: the standard library's router, chi, Gin, Echo |
 | PHP | [`site-paths-php`](https://github.com/webodik/site-paths-php): `composer require webodik/site-paths` | Laravel, and PSR-15: Slim, Mezzio |
 

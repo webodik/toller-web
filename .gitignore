@@ -8,3 +8,5 @@ dist/
 Gemfile.lock
 *.gem
 .bundle/
+target/
+Cargo.lock
