@@ -1,0 +1,112 @@
+# frozen_string_literal: true
+
+module SitePaths
+  # A wall for Rack: Rails, Sinatra and whatever else speaks it.
+  #
+  #     use SitePaths::Wall, under: "/admin", allow: ->(env) { env["rack.session"]["role"] == "staff" }
+  #
+  # Put it where it runs after whatever says who is signed in and before
+  # the routes are looked up. In Rails that is the end of the middleware:
+  # `config.middleware.use SitePaths::Wall, ...`.
+  #
+  # `under`, or `match` in its place, says which part.
+  #
+  # `allow` is the site's own decision: called with the request's
+  # environment, it answers `true` for a caller who is let in. Anything
+  # else, and whatever goes wrong in it, mean that the caller is not;
+  # what went wrong is written to the request's error stream. It is not
+  # cut short: give what it asks a time of its own to answer in.
+  #
+  # `missing` answers a caller who is kept out, in place of the wall's
+  # own bare 404: a Rack application that answers with the site's page
+  # for a path it does not have. It is called with the request's
+  # environment as it came, and is not the site: nothing that is kept out
+  # is passed on to the site. Where it fails or answers with no response,
+  # the bare 404 is answered.
+  #
+  # Whatever answers, the answer says that no cache may keep it.
+  class Wall
+    # What every answer to a caller who is kept out says of caches,
+    # whoever made the answer: no cache between may keep it. It would be
+    # given to whoever asks next, the staff among them.
+    KEPT_BY_NO_CACHE = "private, no-store"
+
+    # The wall's own answer for a caller who is kept out.
+    NOTHING_THERE = "Not Found\n"
+
+    def initialize(app, allow:, under: nil, match: nil, missing: nil)
+      raise ArgumentError, "a wall needs the site's own decision of who is let in" unless allow.respond_to?(:call)
+      unless missing.nil? || missing.respond_to?(:call)
+        raise ArgumentError, "what answers a caller who is kept out is called, and is no path: a wall passes nothing that is kept out on to the site"
+      end
+
+      @app = app
+      @part = Part.new(under: under, match: match)
+      @allow = allow
+      @missing = missing
+    end
+
+    def call(env)
+      return @app.call(env) if !@part.covers?(spellings(env)) || allows?(env)
+
+      status, headers, body = own_answer(env) || bare(env)
+      # Whoever made the answer, no cache between may keep it.
+      said = headers.to_h.reject { |name, _| name.to_s.casecmp?("cache-control") }
+      [status, said.merge("cache-control" => KEPT_BY_NO_CACHE), body]
+    end
+
+    private
+
+    # A request's path as it was sent, and as the server passes it on. A
+    # server passes it on as it was written or decoded once: which,
+    # depends on the server. An application that is mounted below another
+    # is passed the rest of the path, and its owner may name a part from
+    # the top of the site or from where the application is mounted. Each
+    # is a reading.
+    def spellings(env)
+      script = env["SCRIPT_NAME"].to_s
+      info = env["PATH_INFO"].to_s
+      sent = Paths.sent(env["REQUEST_URI"])
+      spelled = [script + info, Paths.decoded_once(script + info), sent]
+      unless script.empty?
+        spelled.push(info, Paths.decoded_once(info))
+        spelled << (sent.delete_prefix(script).then { |rest| rest.empty? ? "/" : rest }) if sent&.start_with?(script)
+      end
+      spelled.compact
+    end
+
+    # Asks the site's own decision. Only true lets a caller in.
+    def allows?(env)
+      @allow.call(env) == true
+    rescue StandardError => failed
+      report(env, failed)
+      false
+    end
+
+    # What the site's own application answers a caller who is kept out
+    # with, where one is given and it answers with a response.
+    def own_answer(env)
+      return unless @missing
+
+      answer = @missing.call(env)
+      answer if answer.is_a?(Array) && answer.size == 3 && answer[0].is_a?(Integer) && answer[1].respond_to?(:to_h) && !answer[2].nil?
+    rescue StandardError => failed
+      report(env, failed)
+      nil
+    end
+
+    def bare(env)
+      headers = { "content-type" => "text/plain; charset=utf-8", "content-length" => NOTHING_THERE.bytesize.to_s }
+      [404, headers, env["REQUEST_METHOD"] == "HEAD" ? [] : [NOTHING_THERE]]
+    end
+
+    # Writes what went wrong in the owner's code where the server writes
+    # what goes wrong, so that a mistake there does not keep the staff
+    # out unseen. Whatever goes wrong in writing it changes nothing.
+    def report(env, failed)
+      (env["rack.errors"] || $stderr).puts("A wall went on without its owner's code, which failed: #{failed.class}: #{failed.message} (#{failed.backtrace&.first})")
+    rescue StandardError
+      nil
+    end
+  end
+end

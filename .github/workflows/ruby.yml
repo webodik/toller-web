@@ -1,0 +1,40 @@
+# Runs the Ruby package's tests on every line of Ruby it says it runs
+# on: the reading of a path, the wall by itself, and the wall before a
+# real framework behind a real server, asked by the check of this
+# repository.
+name: ruby
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: ruby
+
+jobs:
+  test:
+    name: Ruby ${{ matrix.ruby }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.3", "3.4", "4.0"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # The package depends on nothing. Its tests put it before the
+      # frameworks it is for, which Bundler installs.
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+          working-directory: ruby
+      # The check is the one in this repository, which Node.js runs.
+      - run: bundle exec rake test
+        env:
+          SITE_PATHS_CHECK: node ../js/bin/check.js
+      - run: gem build site_paths.gemspec --strict

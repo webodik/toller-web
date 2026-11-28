@@ -1,0 +1,16 @@
+# frozen_string_literal: true
+
+source "https://rubygems.org"
+
+gemspec
+
+# The package depends on nothing. Its tests put it before the frameworks
+# it is for, behind a real server.
+group :test do
+  gem "minitest"
+  gem "puma"
+  gem "rackup"
+  gem "railties"
+  gem "rake"
+  gem "sinatra"
+end

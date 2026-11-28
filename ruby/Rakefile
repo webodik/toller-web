@@ -1,0 +1,11 @@
+# frozen_string_literal: true
+
+require "rake/testtask"
+
+Rake::TestTask.new(:test) do |tests|
+  tests.libs << "lib" << "test"
+  tests.pattern = "test/test_*.rb"
+  tests.warning = true
+end
+
+task default: :test

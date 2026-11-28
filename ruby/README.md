@@ -1,0 +1,171 @@
+# site_paths
+
+Stop your site from telling strangers which private routes exist.
+
+If `/admin/reports` answers "sign in" and a made-up address answers
+"not found", anybody can tell that your site has a reports page without
+seeing a single report. Asking for a list of names gives the list of
+what you have. Scanners do that in the first minutes of an attack, and
+what they try next is built on it.
+[Why hide whether a route exists?](https://github.com/webodik/toller-web/blob/main/docs/why.md)
+
+This is the wall for Ruby: in your server, it answers every path of a
+private part alike, there or not, for whoever your own code does not
+let in. It is Rack middleware, for Rails, Sinatra and whatever else
+speaks Rack.
+
+No dependencies. Apache-2.0.
+
+## Install
+
+```ruby
+# Gemfile
+gem "site_paths", git: "https://github.com/webodik/toller-web"
+```
+
+Ruby 3.3 or later. It is not at RubyGems yet, so it is installed from
+this repository.
+
+## Quick start
+
+**1. Ask your deployment what it gives away.** The check is one command
+for a site written in anything, and needs Node.js where it runs, which
+is not on your server. Name the private part and one route in it that
+exists, at the address your visitors use:
+
+```sh
+npx -p site-paths site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+```
+
+It asks as a stranger for that route and for made-up names beside it.
+If anything tells them apart, it says what and ends with 1.
+[What the check asks and what it takes](https://github.com/webodik/toller-web/tree/main/js#the-check).
+
+**2. If it fails, put a wall before your routes.** On Rails:
+
+```ruby
+# config/application.rb
+config.middleware.use SitePaths::Wall,
+  under: "/admin",
+  allow: ->(env) { env["rack.session"]["role"] == "staff" }
+```
+
+`allow` is your own decision about who is let in. Whoever is not gets
+the same plain `404` for every path under `/admin`, so a route that is
+there and one that is not look the same, and the request never reaches
+your routes. Staff go on to your routes as before.
+
+**3. Run the check again, as your staff as well, and keep it where
+your tests run.** It fails when a later change lets an answer tell
+again. Asked as a stranger alone it passes where a mistake in `allow`
+keeps everybody out, your staff among them, so give it what one of the
+staff sends:
+
+```sh
+WALL_STAFF="cookie: _shop_session=..." npx -p site-paths site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+```
+
+## What a wall keeps
+
+Routes of your application: requests that reach it. A file in your
+public folder is answered before that, by nginx or by the middleware
+that serves such files: a wall never sees those requests. Keep what is
+private out of the public folder.
+
+## Rails
+
+`config.middleware.use` puts the wall at the end of the middleware:
+after the session's, and before the routes are looked up. `bin/rails
+middleware` shows the order.
+
+- **`allow` is called with the request's environment.** The session is
+  `env["rack.session"]`, read as your controllers read it. Reading it
+  makes no session: a stranger who is kept out leaves none and gets no
+  cookie. What a library's middleware puts in the environment is there
+  as well, where that middleware is before the wall.
+- **Rails finds a route by more than one spelling.** `/admin/users/`,
+  `/admin/users.json` and `/admin//users` all reach the route at
+  `/admin/users`, and `/admin/%2e%2e/users` reaches a route with a
+  parameter. A wall keeps each.
+- **To answer with your site's own page for a missing path,** the one
+  in `public/404.html`, give it as `missing`:
+
+  ```ruby
+  missing: ->(env) { ActionDispatch::PublicExceptions.new(Rails.public_path).call(env.merge("PATH_INFO" => "/404")) }
+  ```
+
+- **Where your staff sign in** has to be outside the part, or let in by
+  `allow` for everybody: nobody can sign in at a page they are kept
+  from.
+
+## Sinatra
+
+```ruby
+use SitePaths::Wall, under: "/admin", allow: ->(env) { env["rack.session"]["role"] == "staff" }
+```
+
+Sinatra runs what is given to `use` after its own middleware, the
+session's among it, and before its routes. With sessions on, Sinatra
+itself answers every request with a session cookie, whether a wall
+keeps the caller out or not. Sinatra's own answer for a path it does
+not have, as a deployment gives it, is this:
+
+```ruby
+missing: ->(_env) { [404, { "content-type" => "text/html;charset=utf-8" }, ["<h1>Not Found</h1>"]] }
+```
+
+## What it hides, and what it does not
+
+A wall hides which routes its part has. It does not hide that a part is
+kept: what a caller who is kept out gets says `cache-control: private,
+no-store`, so that a cache between does not give it to whoever asks
+next, the staff among them, and your site's own `404` may say
+otherwise. The check notes that with a warning and does not fail for
+it. If that matters to you, have your site's page for a missing path
+say the same of caches, and give that page as `missing`.
+
+Your answers to the staff are yours to keep from caches, with
+`cache-control: private` or `no-store`. A cache in front of the site
+that keeps one gives it to whoever asks next, and never asks the wall.
+
+## Options
+
+| Option | |
+| --- | --- |
+| `under` | The start of the part, as a visitor asks for it: the path itself and everything below it, however a request spells it. `/` is the whole site |
+| `match` | A pattern for the paths that are kept, in place of `under`: `%r{\A/(en\|de)/admin(/\|\z)}` for a part under each language. Give it a time limit, `Regexp.new(source, timeout: 1)`: a path it runs out of time on is kept |
+| `allow` | Your decision, called with the request's environment. Only `true` lets a caller in: anything else keeps the caller out, and so does whatever goes wrong in it, a mistake too. What went wrong is written to `rack.errors`, where your server writes what goes wrong. It is not cut short, so give what it asks a time limit of its own |
+| `missing` | A Rack application that answers a caller who is kept out, in place of the plain `404`. It is called with the request's environment as it came, and is not your site: nothing that is kept out is passed on to it. Where it fails or answers with no response, the plain `404` is answered |
+
+A wall cannot be made with no part or two, with a start that names
+nothing, or with no `allow`: a wall that keeps nothing, or everything
+by a setting that was not made, is not one to find out about later.
+
+## How a path is read
+
+A wall keeps a path that stands in its part at any point as it is read,
+segment by segment, and not only where it ends: `/admin/../users` is
+kept by a wall under `/admin`, since a server that does not resolve
+dots finds a route by it. Escapes are decoded, a backslash or a doubled
+slash is one slash, what follows a semicolon in a segment is left out,
+and the letters A to Z are made small. A path of more than 64 segments
+is kept by every wall. `SitePaths.plain` gives a path as it is read.
+
+An application mounted below another keeps its part whether `under`
+names it from the top of the site or from where the application is
+mounted.
+
+The reading is held to the two lists in
+[`vectors`](https://github.com/webodik/toller-web/tree/main/vectors),
+which the walls for every language share.
+
+## What it was tried on
+
+Ruby 3.3, 3.4 and 4.0. Rails 8.1 and Sinatra 4, each behind Puma and
+asked by the check as a stranger, a customer and the staff: without the
+wall the check fails, with it the check passes. On Rails the staff sign
+in to Rails' own session. It was not put behind nginx or a CDN here.
+
+## License
+
+Apache-2.0: see `LICENSE`.
