@@ -25,11 +25,14 @@ alike, there or not, for whoever your own code does not let in:
 | --- | --- | --- |
 | JavaScript and TypeScript | [`js`](js): `npm install site-paths` | Express, Hono, Next.js, anything on `Request` and `Response`. It holds the check as well |
 | Python | [`python`](python): `pip install site-paths` | FastAPI and Starlette, Flask, Django |
+| Go | [`site-paths-go`](https://github.com/webodik/site-paths-go): `go get github.com/webodik/site-paths-go` | `net/http`: the standard library's router, chi, Gin, Echo |
 
 Every wall reads a path by the same two lists, in [`vectors`](vectors):
 how a path reads however it is spelled, and which paths a wall keeps.
 Each package's tests read them, and each is asked by the same check
-behind the servers it is for.
+behind the servers it is for. The wall for Go is a repository of its
+own, since Go names a package by its repository, and holds a copy of
+the lists.
 
 **Being told** who came asking is the JavaScript package's
 [hand-off](docs/hand-off.md). It needs an account at Toller, a hosted
