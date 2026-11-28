@@ -3,6 +3,10 @@
 module SitePaths
   # The part of a site that a wall keeps.
   class Part
+    # Seconds a pattern is given for a path where it is given none of its
+    # own: a path it runs out of time on is kept.
+    PATIENCE = 1.0
+
     # `under` is the start of the part: the path itself and everything
     # below it, however a request spells it; `/` is the whole of a site.
     # `match` is a pattern for the paths that are kept, in its place,
@@ -14,9 +18,7 @@ module SitePaths
       raise ArgumentError, "the start of a wall's part names nothing: the whole of a site is `/`" if under && under.to_s.strip.empty?
 
       @base = under && Paths.read(under.to_s).plain.chomp("/")
-      # A pattern of the owner's is taken as it is, with the time it is
-      # given: a copy of one has no such limit.
-      @pattern = match.is_a?(String) ? Regexp.new(match) : match
+      @pattern = match && pattern_of(match)
     end
 
     # Whether a request is in the part: its path stands there at some
@@ -24,17 +26,37 @@ module SitePaths
     # Mostly the spellings are one, and it is read once.
     def covers?(spellings)
       spellings.uniq.any? do |spelled|
-        read = Paths.read(spelled)
+        read = Paths.read(spelled, whole: false)
         read.deep || read.stood.any? { |place| holds?(place) }
       end
     end
 
     private
 
-    def holds?(place)
-      return place == @base || place.start_with?("#{@base}/") unless @pattern
+    # A pattern of the owner's, with a time it may take.
+    def pattern_of(match)
+      raise ArgumentError, "the pattern of a wall is a Regexp, or the text of one" unless match.is_a?(Regexp) || match.is_a?(String)
 
-      @pattern.match?(place)
+      source = match.is_a?(Regexp) ? match.source : match
+      # An empty pattern fits every path, and is what a setting that was
+      # read from nowhere gives.
+      raise ArgumentError, "the pattern of a wall names nothing: the whole of a site is `under: \"/\"`" if source.strip.empty?
+      # A pattern with a time of its own, or of every pattern's, is
+      # taken as it is: a copy of one has no such limit.
+      return match if match.is_a?(Regexp) && (match.timeout || Regexp.timeout)
+
+      Regexp.new(source, match.is_a?(Regexp) ? match.options : 0, timeout: PATIENCE)
+    end
+
+    def holds?(place)
+      return @pattern.match?(place) if @pattern
+      return true if place == @base || place.start_with?("#{@base}/")
+
+      # The start of the part with the name of a format after it is the
+      # route at the start of the part to a framework that takes such a
+      # name after any route, as Rails takes /admin.json for /admin.
+      format = place.start_with?("#{@base}.") ? place[(@base.length + 1)..] : ""
+      !format.empty? && !format.match?(%r{[./]})
     rescue Regexp::TimeoutError
       # A pattern that was given no more time says neither that the
       # place fits nor that it does not, and the place is kept.

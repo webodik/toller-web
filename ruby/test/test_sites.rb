@@ -36,17 +36,22 @@ class Site
     @server = Process.spawn({ "WALL" => wall }, *command, in: File::NULL, out: @said.path, err: @said.path)
     100.times do
       return if (TCPSocket.new("127.0.0.1", @port).close rescue false).nil?
-
-      raise "the site on #{name} did not come up: #{log}" if Process.wait(@server, Process::WNOHANG)
+      break if Process.wait(@server, Process::WNOHANG)
 
       sleep 0.1
     end
-    raise "the site on #{name} did not come up: #{log}"
+    # A server that did not come up is not left running.
+    said = log
+    stop
+    raise "the site on #{name} did not come up: #{said}"
   end
 
   def stop
     Process.kill("TERM", @server)
     Process.wait(@server)
+  rescue Errno::ESRCH, Errno::ECHILD
+    nil
+  ensure
     @said.close!
   end
 
@@ -150,12 +155,20 @@ class TestSites < Minitest::Test
   def test_rails_finds_a_route_by_more_than_one_spelling_and_the_wall_keeps_each
     # With a slash after it, with the name of a format after it, with a
     # slash too many, and with dots where a route has a parameter, Rails
-    # finds a route by itself.
-    spelled = ["/admin/users/", "/admin/users.json", "/admin//users", "/admin/%2e%2e/users"]
+    # finds a route by itself. So it does the route at the start of the
+    # part itself, with the name of a format after it.
+    spelled = ["/admin/users/", "/admin/users.json", "/admin//users", "/admin/%2e%2e/users", "/admin", "/admin.json", "/admin.html", "/admin.json/"]
     site("rails", "off") { |open| spelled.each { |path| assert_equal 401, open.asked(path).status, path } }
     site("rails", "on") do |walled|
       missing = walled.asked("/admin/qzvkp")
       spelled.each { |path| assert_equal missing, walled.asked(path), path }
+      customer = walled.cookie("customer")
+      ["/admin", "/admin.json"].each { |path| assert_equal missing.to_a.first(4), walled.asked(path, customer).to_a.first(4), path }
+      # The staff are answered at each, and a name beside the part with
+      # the name of a format is the site's as it was.
+      staff = walled.cookie("staff")
+      ["/admin", "/admin.json", "/admin/users.json"].each { |path| assert_equal [200, "rows"], walled.asked(path, staff).to_a.first(2), path }
+      assert_empty walled.asked("/admins.json").caches
     end
   end
 end

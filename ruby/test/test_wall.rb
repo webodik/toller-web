@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "delegate"
 require "json"
 require "minitest/autorun"
 require "stringio"
@@ -26,7 +27,7 @@ class TestWall < Minitest::Test
   # the status, the headers and the body.
   def asked(app, written, method: "GET", **more)
     @errors = StringIO.new
-    env = { "REQUEST_METHOD" => method, "SCRIPT_NAME" => "", "PATH_INFO" => written.split("?").first, "REQUEST_URI" => written, "rack.errors" => @errors }
+    env = { "REQUEST_METHOD" => method, "SCRIPT_NAME" => "", "PATH_INFO" => written.b.split("?").first, "REQUEST_URI" => written, "rack.errors" => @errors }
     status, headers, body = app.call(env.merge(more.transform_keys(&:to_s)).compact)
     [status, headers, body.each.to_a.join]
   end
@@ -46,7 +47,8 @@ class TestWall < Minitest::Test
     staff = SitePaths::Wall.new(site, under: "/admin", allow: ->(env) { env["HTTP_X_SIGNED_IN_AS"] == "staff" })
     assert_equal "site /admin/users", asked(staff, "/admin/users", HTTP_X_SIGNED_IN_AS: "staff").last
     assert_equal 404, asked(staff, "/admin/users", HTTP_X_SIGNED_IN_AS: "customer").first
-    [1, "true", nil].each do |answer|
+    # Nor does what says of itself that it is equal to true.
+    [1, "true", nil, SimpleDelegator.new(true)].each do |answer|
       assert_equal 404, asked(SitePaths::Wall.new(site, under: "/admin", allow: ->(_env) { answer }), "/admin/users").first, answer.inspect
     end
     assert_raises(ArgumentError) { SitePaths::Wall.new(site, under: "/admin", allow: nil) }
@@ -64,17 +66,25 @@ class TestWall < Minitest::Test
     own = ->(_env) { [404, { "Content-Type" => "text/html", "Cache-Control" => "public, max-age=60" }, ["<h1>no such page</h1>"]] }
     kept = wall(under: "/admin", missing: own)
     there = asked(kept, "/admin/users?page=2")
-    assert_equal [404, { "Content-Type" => "text/html", "cache-control" => "private, no-store" }, "<h1>no such page</h1>"], there
+    # The names of its headers are made small, as Rack asks.
+    assert_equal [404, { "content-type" => "text/html", "cache-control" => "private, no-store" }, "<h1>no such page</h1>"], there
     assert_equal there, asked(kept, "/admin/qzvkp")
     assert_equal 0, @reached
     # What answers is called, and is no path of the site's: nothing that
     # is kept out is passed on to the site.
     assert_raises(ArgumentError) { wall(under: "/admin", missing: "/nothing-here") }
-    # An answer that is none is answered for with the wall's own.
-    [nil, "nothing here", [404, {}], ["404", {}, []]].each do |answer|
+    # An answer that is none is answered for with the wall's own, and
+    # said to be none: no answer at all, one whose body cannot be read,
+    # one whose headers are none. A body that asks to be closed is.
+    closed = []
+    unread = Object.new.tap { |body| body.define_singleton_method(:close) { closed << true } }
+    no_headers = Object.new.tap { |headers| headers.define_singleton_method(:to_h) { raise TypeError, "no headers" } }
+    [nil, "nothing here", [404, {}], ["404", {}, []], [404, {}, "Not Found"], [404, {}, unread], [404, no_headers, ["x"]]].each do |answer|
       status, headers, body = asked(wall(under: "/admin", missing: ->(_env) { answer }), "/admin/users")
       assert_equal [404, "private, no-store", "Not Found\n"], [status, headers["cache-control"], body], answer.inspect
+      refute_empty @errors.string, answer.inspect
     end
+    assert_equal [true], closed
     # A question without a body is answered without one.
     status, headers, body = asked(wall(under: "/admin"), "/admin/users", method: "HEAD")
     assert_equal [404, "", "10"], [status, body, headers["content-length"]]
@@ -93,6 +103,13 @@ class TestWall < Minitest::Test
     assert_equal 404, asked(kept, "http://shop.internal/admin/users", PATH_INFO: "/").first
     # What follows the question mark is no path.
     assert_equal 200, asked(kept, "/about?next=/admin/users").first
+    # A server that says how the path was written by another name.
+    assert_equal 404, asked(kept, "/about", REQUEST_URI: nil, REQUEST_PATH: "/admin/../about").first
+    # Bytes that are no letter, in what a server says is letters, fail
+    # no request and lead past no wall.
+    letters = ->(bytes) { bytes.dup.force_encoding(Encoding::UTF_8) }
+    assert_equal 200, asked(kept, letters.("/\xFF/about?a=1"), PATH_INFO: "/\xFF/about".b).first
+    assert_equal 404, asked(kept, letters.("/admin/\xFF"), PATH_INFO: "/admin/\xFF".b).first
     # An application mounted below another is passed the rest of the
     # path. A part is kept whether it is named from the top of the site
     # or from where the application is mounted.
@@ -102,5 +119,9 @@ class TestWall < Minitest::Test
       assert_equal 404, asked(mounted, "/office/staff/%2e%2e/x", SCRIPT_NAME: "/office", PATH_INFO: "/staff/%2e%2e/x").first, under
       assert_equal 200, asked(mounted, "/office/about", SCRIPT_NAME: "/office", PATH_INFO: "/about").first, under
     end
+    # A mount named with a letter beyond ASCII, and a rest in bytes.
+    office = wall(under: "/büro/akten")
+    assert_equal 404, asked(office, "/b%C3%BCro/akten/\xFF".b, SCRIPT_NAME: "/büro", PATH_INFO: "/akten/\xFF".b).first
+    assert_equal 200, asked(office, "/b%C3%BCro/\xFF".b, SCRIPT_NAME: "/büro", PATH_INFO: "/\xFF".b).first
   end
 end

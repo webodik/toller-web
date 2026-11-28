@@ -39,11 +39,25 @@ jobs:
         env:
           SITE_PATHS_CHECK: node ../js/bin/check.js
       - run: gem build site_paths.gemspec --strict
-      - name: The gem holds the files that were tried, and no other
+      - name: The gem holds the package's files, each as it was tried, and no other
         run: |
           gem unpack site_paths-*.gem --target "$RUNNER_TEMP/unpacked"
           cd "$RUNNER_TEMP"/unpacked/site_paths-*
+          # The same names both ways: none missing and none beside.
+          diff <(find . -type f | sed 's|^\./||' | sort) <(git -C "$GITHUB_WORKSPACE/ruby" ls-files lib README.md LICENSE | sort)
           find . -type f | while read -r held; do cmp "$held" "$GITHUB_WORKSPACE/ruby/$held"; done
+      - name: The gem as it is installed passes its tests away from the repository
+        run: |
+          gem install --local --install-dir "$RUNNER_TEMP/installed" site_paths-*.gem
+          mkdir -p "$RUNNER_TEMP/away/ruby"
+          cp -R test "$RUNNER_TEMP/away/ruby/test"
+          cp -R ../vectors "$RUNNER_TEMP/away/vectors"
+          cd "$RUNNER_TEMP/away/ruby"
+          # Nothing but the installed gem is the package here: these
+          # are the tests that need nothing else.
+          for tests in test/test_paths.rb test/test_wall.rb; do
+            GEM_PATH="$RUNNER_TEMP/installed:$(gem env gemdir)" BUNDLE_GEMFILE= ruby -w "$tests"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ruby-gem

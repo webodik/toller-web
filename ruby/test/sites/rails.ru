@@ -19,14 +19,18 @@ class Shop < Rails::Application
   config.consider_all_requests_local = false
   config.logger = Logger.new($stderr, level: Logger::WARN)
 
-  if ENV["WALL"] == "on"
-    # The end of the middleware: after the session's, and before the
-    # routes are looked up.
-    config.middleware.use SitePaths::Wall,
+  # As a file in config/initializers does: after whatever a gem has
+  # added to the middleware, the session's among it, and before the
+  # routes are looked up.
+  initializer "wall" do |app|
+    next unless ENV["WALL"] == "on"
+
+    # The page Rails itself answers with for a path it does not have.
+    nothing_here = ActionDispatch::PublicExceptions.new(Rails.public_path)
+    app.config.middleware.use SitePaths::Wall,
       under: "/admin",
-      allow: ->(env) { env["rack.session"]["who"] == "staff" },
-      # The page Rails itself answers with for a path it does not have.
-      missing: ->(env) { ActionDispatch::PublicExceptions.new(Rails.public_path).call(env.merge("PATH_INFO" => "/404")) }
+      allow: ->(env) { env.dig("rack.session", "who") == "staff" },
+      missing: ->(env) { nothing_here.call(env.merge("PATH_INFO" => "/404")) }
   end
 end
 
@@ -53,6 +57,9 @@ Shop.routes.draw do
   root to: "pages#index"
   get "/account", to: "pages#account"
   get "/sign-in/:who", to: "pages#sign_in"
+  # A route at the start of the part itself. Rails takes the name of a
+  # format after any route: /admin.json is this one.
+  get "/admin", to: "pages#staff"
   get "/admin/users", to: "pages#staff"
   get "/admin/export.csv", to: "pages#staff", format: false
   get "/admin/:tenant/users", to: "pages#staff"

@@ -44,10 +44,10 @@ If anything tells them apart, it says what and ends with 1.
 **2. If it fails, put a wall before your routes.** On Rails:
 
 ```ruby
-# config/application.rb
-config.middleware.use SitePaths::Wall,
+# config/initializers/wall.rb
+Rails.application.config.middleware.use SitePaths::Wall,
   under: "/admin",
-  allow: ->(env) { env["rack.session"]["role"] == "staff" }
+  allow: ->(env) { env.dig("rack.session", "role") == "staff" }
 ```
 
 `allow` is your own decision about who is let in. Whoever is not gets
@@ -74,24 +74,38 @@ private out of the public folder.
 
 ## Rails
 
-`config.middleware.use` puts the wall at the end of the middleware:
-after the session's, and before the routes are looked up. `bin/rails
-middleware` shows the order.
+Added in a file of `config/initializers`, the wall is at the end of the
+middleware: after the session's and after whatever your gems add, and
+before the routes are looked up. `bin/rails middleware` shows the
+order.
 
 - **`allow` is called with the request's environment.** The session is
   `env["rack.session"]`, read as your controllers read it. Reading it
   makes no session: a stranger who is kept out leaves none and gets no
-  cookie. What a library's middleware puts in the environment is there
-  as well, where that middleware is before the wall.
+  cookie. `env.dig("rack.session", "role")` answers `nil` where there
+  is no session at all, as in an application that is an API only.
+- **Who is signed in by a library** is where its middleware left it.
+  Devise's is before the wall, and `env["warden"]` is there.
+- **An API that signs its callers in by a token** mostly does so in its
+  controllers, which run after a route was found. Before that nothing
+  has read the token: have `allow` read it, from
+  `env["HTTP_AUTHORIZATION"]`, with what your controllers read it
+  with.
 - **Rails finds a route by more than one spelling.** `/admin/users/`,
   `/admin/users.json` and `/admin//users` all reach the route at
   `/admin/users`, and `/admin/%2e%2e/users` reaches a route with a
-  parameter. A wall keeps each.
+  parameter. A wall keeps each. It keeps the start of the part with the
+  name of a format after it as well: to Rails, `/admin.json` is the
+  route at `/admin`.
 - **To answer with your site's own page for a missing path,** the one
   in `public/404.html`, give it as `missing`:
 
   ```ruby
-  missing: ->(env) { ActionDispatch::PublicExceptions.new(Rails.public_path).call(env.merge("PATH_INFO" => "/404")) }
+  nothing_here = ActionDispatch::PublicExceptions.new(Rails.public_path)
+  Rails.application.config.middleware.use SitePaths::Wall,
+    under: "/admin",
+    allow: ->(env) { env.dig("rack.session", "role") == "staff" },
+    missing: ->(env) { nothing_here.call(env.merge("PATH_INFO" => "/404")) }
   ```
 
 - **Where your staff sign in** has to be outside the part, or let in by
@@ -101,18 +115,31 @@ middleware` shows the order.
 ## Sinatra
 
 ```ruby
-use SitePaths::Wall, under: "/admin", allow: ->(env) { env["rack.session"]["role"] == "staff" }
+require "site_paths"
+
+use SitePaths::Wall, under: "/admin", allow: ->(env) { env.dig("rack.session", "role") == "staff" }
 ```
 
 Sinatra runs what is given to `use` after its own middleware, the
 session's among it, and before its routes. With sessions on, Sinatra
 itself answers every request with a session cookie, whether a wall
-keeps the caller out or not. Sinatra's own answer for a path it does
-not have, as a deployment gives it, is this:
+keeps the caller out or not. Sinatra's own page for a path it does not
+have, as a deployment gives it, is this:
 
 ```ruby
 missing: ->(_env) { [404, { "content-type" => "text/html;charset=utf-8" }, ["<h1>Not Found</h1>"]] }
 ```
+
+Sinatra's own answer carries one header more, `x-cascade`, by which it
+passes a request it does not know on to another application. A wall's
+answer does not: a request that is kept out is passed on to nobody.
+
+## Rack
+
+A wall goes around everything that finds routes. Where Rack tries one
+application after another (`Rack::Cascade`), it goes around all of
+them: Rack tries the next application where one answers `404`, which is
+what a wall answers.
 
 ## What it hides, and what it does not
 
@@ -133,13 +160,14 @@ that keeps one gives it to whoever asks next, and never asks the wall.
 | Option | |
 | --- | --- |
 | `under` | The start of the part, as a visitor asks for it: the path itself and everything below it, however a request spells it. `/` is the whole site |
-| `match` | A pattern for the paths that are kept, in place of `under`: `%r{\A/(en\|de)/admin(/\|\z)}` for a part under each language. Give it a time limit, `Regexp.new(source, timeout: 1)`: a path it runs out of time on is kept |
-| `allow` | Your decision, called with the request's environment. Only `true` lets a caller in: anything else keeps the caller out, and so does whatever goes wrong in it, a mistake too. What went wrong is written to `rack.errors`, where your server writes what goes wrong. It is not cut short, so give what it asks a time limit of its own |
-| `missing` | A Rack application that answers a caller who is kept out, in place of the plain `404`. It is called with the request's environment as it came, and is not your site: nothing that is kept out is passed on to it. Where it fails or answers with no response, the plain `404` is answered |
+| `match` | A pattern for the paths that are kept, in place of `under`: `%r{\A/(en\|de)/admin(/\|\z)}` for a part under each language. It is given a second for a path unless it has a time limit of its own (`Regexp.new(source, timeout: 2)`): a path it runs out of time on is kept |
+| `allow` | Your decision, called with the request's environment. Only `true` itself lets a caller in: anything else keeps the caller out, and so does whatever goes wrong in it, a mistake too. What went wrong is written to `rack.errors`, where your server writes what goes wrong. It is not cut short, so give what it asks a time limit of its own |
+| `missing` | A Rack application that answers a caller who is kept out, in place of the plain `404`. It is called with the request's environment as it came, and is not your site: nothing that is kept out is passed on to it. Where it fails or answers with no response Rack takes, the plain `404` is answered, and what went wrong is written as for `allow` |
 
-A wall cannot be made with no part or two, with a start that names
-nothing, or with no `allow`: a wall that keeps nothing, or everything
-by a setting that was not made, is not one to find out about later.
+A wall cannot be made with no part or two, with a start or a pattern
+that names nothing, or with no `allow`: a wall that keeps nothing, or
+everything by a setting that was not made, is not one to find out
+about later.
 
 ## How a path is read
 
@@ -162,9 +190,11 @@ which the walls for every language share.
 ## What it was tried on
 
 Ruby 3.3, 3.4 and 4.0. Rails 8.1 and Sinatra 4, each behind Puma and
-asked by the check as a stranger, a customer and the staff: without the
-wall the check fails, with it the check passes. On Rails the staff sign
-in to Rails' own session. It was not put behind nginx or a CDN here.
+asked by the check as a stranger, a customer and the staff, who sign in
+to the framework's own session: without the wall the check fails, with
+it the check passes. Every answer of a wall is held to what Rack 3 asks
+of one. It was not put behind nginx or a CDN here, and not before an
+application that is an API only.
 
 ## License
 

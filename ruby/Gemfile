@@ -9,6 +9,7 @@ gemspec
 group :test do
   gem "minitest"
   gem "puma"
+  gem "rack"
   gem "rackup"
   gem "railties"
   gem "rake"

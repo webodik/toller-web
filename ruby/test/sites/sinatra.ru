@@ -23,7 +23,7 @@ class Shop < Sinatra::Base
   # Sinatra runs this after its own middleware, the session's among it,
   # and before its routes.
   if ENV["WALL"] == "on"
-    use SitePaths::Wall, under: "/admin", allow: ->(env) { env["rack.session"]["who"] == "staff" }, missing: NOTHING_HERE
+    use SitePaths::Wall, under: "/admin", allow: ->(env) { env.dig("rack.session", "who") == "staff" }, missing: NOTHING_HERE
   end
 
   helpers do

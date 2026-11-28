@@ -22,7 +22,8 @@ module SitePaths
   # for a path it does not have. It is called with the request's
   # environment as it came, and is not the site: nothing that is kept out
   # is passed on to the site. Where it fails or answers with no response,
-  # the bare 404 is answered.
+  # the bare 404 is answered, and what went wrong is written as for
+  # `allow`.
   #
   # Whatever answers, the answer says that no cache may keep it.
   class Wall
@@ -51,8 +52,7 @@ module SitePaths
 
       status, headers, body = own_answer(env) || bare(env)
       # Whoever made the answer, no cache between may keep it.
-      said = headers.to_h.reject { |name, _| name.to_s.casecmp?("cache-control") }
-      [status, said.merge("cache-control" => KEPT_BY_NO_CACHE), body]
+      [status, headers.merge("cache-control" => KEPT_BY_NO_CACHE), body]
     end
 
     private
@@ -62,34 +62,43 @@ module SitePaths
     # depends on the server. An application that is mounted below another
     # is passed the rest of the path, and its owner may name a part from
     # the top of the site or from where the application is mounted. Each
-    # is a reading.
+    # is a reading. They are read as bytes: a server may say of one that
+    # it is letters and of another that it is not.
     def spellings(env)
-      script = env["SCRIPT_NAME"].to_s
-      info = env["PATH_INFO"].to_s
-      sent = Paths.sent(env["REQUEST_URI"])
-      spelled = [script + info, Paths.decoded_once(script + info), sent]
+      script = env["SCRIPT_NAME"].to_s.b
+      info = env["PATH_INFO"].to_s.b
+      sent = [env["REQUEST_URI"], env["REQUEST_PATH"]].filter_map { |target| Paths.sent(target) }
+      spelled = [script + info, Paths.decoded_once(script + info), *sent]
       unless script.empty?
         spelled.push(info, Paths.decoded_once(info))
-        spelled << (sent.delete_prefix(script).then { |rest| rest.empty? ? "/" : rest }) if sent&.start_with?(script)
+        sent.each { |one| spelled << (one.delete_prefix(script).then { |rest| rest.empty? ? "/" : rest }) if one.start_with?(script) }
       end
-      spelled.compact
+      spelled
     end
 
-    # Asks the site's own decision. Only true lets a caller in.
+    # Asks the site's own decision. Only true itself lets a caller in,
+    # and nothing that says it is equal to true.
     def allows?(env)
-      @allow.call(env) == true
+      true.equal?(@allow.call(env))
     rescue StandardError => failed
       report(env, failed)
       false
     end
 
     # What the site's own application answers a caller who is kept out
-    # with, where one is given and it answers with a response.
+    # with, where one is given and it answers as Rack asks: a status, the
+    # headers, and a body that is read piece by piece or called. The
+    # names of the headers are made small, as Rack asks them to be.
     def own_answer(env)
       return unless @missing
 
-      answer = @missing.call(env)
-      answer if answer.is_a?(Array) && answer.size == 3 && answer[0].is_a?(Integer) && answer[1].respond_to?(:to_h) && !answer[2].nil?
+      status, headers, body = answer = @missing.call(env)
+      if answer.is_a?(Array) && answer.size == 3 && status.is_a?(Integer) && status >= 100 && (body.respond_to?(:each) || body.respond_to?(:call))
+        return [status, headers.to_h.transform_keys { |name| name.to_s.downcase }.except("cache-control"), body]
+      end
+
+      body.close if answer.is_a?(Array) && body.respond_to?(:close)
+      raise TypeError, "what answers a caller who is kept out answered with no response: #{answer.inspect[0, 80]}"
     rescue StandardError => failed
       report(env, failed)
       nil

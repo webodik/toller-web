@@ -29,33 +29,39 @@ module SitePaths
 
     module_function
 
-    # Reads a path as it was asked for, escapes and all.
-    def read(path)
+    # Reads a path as it was asked for, escapes and all. A wall asks only
+    # where a path stands and whether it is deeper than paths are read:
+    # with `whole` false no more of a path is read than says that.
+    def read(path, whole: true)
       # The path's bytes: an escape is the byte it names. Bytes that are
       # no letter read as the mark for one.
       bytes = path.b.gsub(/%(\h\h)/n) { Regexp.last_match(1).hex.chr }
       merged = bytes.force_encoding(Encoding::UTF_8).scrub("�").tr("\\", "/").downcase(:ascii)
       ends_in_slash = merged.end_with?("/")
       slash = ends_in_slash
-      # Where the path stands so far.
-      place = ""
+      # Where the path stands so far. It is added to as it is, and not
+      # written anew at each segment, so that a long path costs no more
+      # than its length.
+      place = +""
       stood = []
       segments = 0
-      merged.split("/").each do |whole|
-        piece = whole.split(";", 2).first.to_s
+      merged.scan(%r{[^/]+}) do |segment|
+        piece = segment.split(";", 2).first.to_s
         next if piece.empty?
 
         segments += 1
+        break if !whole && segments > DEEPEST
+
         if [".", ".."].include?(piece)
-          place = place[0, place.rindex("/") || 0] if piece == ".."
+          place.slice!((place.rindex("/") || 0)..) if piece == ".."
           slash = true
           next
         end
-        place += "/#{piece}"
-        stood << place if segments <= DEEPEST
+        place << "/" << piece
+        stood << place.dup if segments <= DEEPEST
         slash = ends_in_slash
       end
-      plain = if place.empty? then "/" elsif slash then "#{place}/" else place end
+      plain = if place.empty? then "/" elsif slash then "#{place}/" else place.dup end
       stood << plain unless stood.last == plain
       Reading.new(plain, stood, segments > DEEPEST)
     end
@@ -71,7 +77,9 @@ module SitePaths
     # asked with the whole address; what is no address, as the `*` of
     # OPTIONS, has no path to read.
     def sent(target)
-      path = target.to_s.split("?", 2).first.to_s
+      # As bytes: a server may say that an address is letters where it
+      # holds bytes that are none.
+      path = target.to_s.b.split("?", 2).first.to_s
       return path if path.start_with?("/")
 
       after = path.split("://", 2)[1]

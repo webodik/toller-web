@@ -34,6 +34,9 @@ jobs:
           bundler-cache: true
           working-directory: ruby
       # The check is the one in this repository, which Node.js runs.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - run: bundle exec rake test
         env:
           SITE_PATHS_CHECK: node ../js/bin/check.js
