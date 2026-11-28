@@ -1,0 +1,70 @@
+# Pushes a version of the Ruby package to RubyGems when its tag is
+# pushed, such as `rb-v0.1.0`.
+#
+# The gem is built and tried first: the tag has to be the version it
+# names, its tests have to pass, and the gem has to hold the files that
+# were tried and no other, so that what is pushed is what was tried. The
+# push then waits for a maintainer to approve it at GitHub (the
+# environment `rubygems`), and RubyGems knows who pushes by the token
+# GitHub gives this workflow (a trusted publisher), so the repository
+# holds no secret of RubyGems'.
+name: publish-ruby
+
+on:
+  push:
+    tags: ["rb-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and try the gem
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ruby
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+          working-directory: ruby
+      - name: The tag is the version the gem names
+        run: test "rb-v$(ruby -Ilib -e 'require "site_paths/version"; print SitePaths::VERSION')" = "$GITHUB_REF_NAME"
+      - run: bundle exec rake test
+        env:
+          SITE_PATHS_CHECK: node ../js/bin/check.js
+      - run: gem build site_paths.gemspec --strict
+      - name: The gem holds the files that were tried, and no other
+        run: |
+          gem unpack site_paths-*.gem --target "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP"/unpacked/site_paths-*
+          find . -type f | while read -r held; do cmp "$held" "$GITHUB_WORKSPACE/ruby/$held"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ruby-gem
+          path: ruby/site_paths-*.gem
+          if-no-files-found: error
+
+  publish:
+    name: Push to RubyGems
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: rubygems
+      url: https://rubygems.org/gems/site_paths
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ruby-gem
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        with:
+          ruby-version: "3.4"
+      - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+      - run: gem push site_paths-*.gem
