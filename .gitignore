@@ -1,2 +1,7 @@
 node_modules/
 *.tgz
+__pycache__/
+*.egg-info/
+dist/
+.venv/
+.mypy_cache/

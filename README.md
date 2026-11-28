@@ -7,250 +7,34 @@ If `/admin/reports` answers "sign in" and a made-up address answers
 seeing a single report. Asking for a list of names gives the list of
 what you have. Scanners do that in the first minutes of an attack, and
 what they try next is built on it.
-[Why hide whether a route exists?](https://github.com/webodik/toller-web/blob/main/docs/why.md)
+[Why hide whether a route exists?](docs/why.md)
 
-`site-paths` is two things you can use today, and one more:
+## What is here
 
-| | What it does | What it needs |
-| --- | --- | --- |
-| [The check](#the-check) | Asks a deployment from outside whether its answers give away which routes a private part has | The deployment's address. The site can be written in anything |
-| [The wall](#the-wall) | In your server, answers every path of a private part alike, there or not, for whoever your own code does not let in | Node.js, or a server on `Request` and `Response` |
-| [The hand-off](#being-told) | Tells you who came asking | An account at Toller, which is not open to everybody yet |
-
-No dependencies. Types included. Apache-2.0.
-
-## Install
-
-```sh
-npm install site-paths
-```
-
-Node.js 20 or later, with `import` or `require`.
-
-## Quick start
-
-**1. Ask your deployment what it gives away.** Name the private part and
-one route in it that exists. Use the address your visitors use, so that
-the CDN and the hosting in front of your server are asked too.
+**A check**, for a site written in anything. It asks a deployment from
+outside whether its answers give away which routes a private part has:
 
 ```sh
 npx -p site-paths site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
-It asks as a stranger for that route and for made-up names beside it.
-If anything tells them apart, it says what and ends with 1.
+**A wall**, for your server. It answers every path of a private part
+alike, there or not, for whoever your own code does not let in:
 
-**2. If it fails, put a wall before the part,** after whatever says who
-is signed in and before your routes:
+| Language | Package | For |
+| --- | --- | --- |
+| JavaScript and TypeScript | [`js`](js): `npm install site-paths` | Express, Hono, Next.js, anything on `Request` and `Response`. It holds the check as well |
+| Python | [`python`](python) | FastAPI and Starlette, Flask, Django |
 
-```js
-// Express
-import finalhandler from "finalhandler";
-import { walled } from "site-paths/node";
+Every wall reads a path by the same two lists, in [`vectors`](vectors):
+how a path reads however it is spelled, and which paths a wall keeps.
+Each package's tests read them, and each is asked by the same check
+behind the servers it is for.
 
-app.use(
-  walled({
-    under: "/admin",
-    allow: (request) => request.user?.role === "staff",
-    missing: (request, response) => finalhandler(request, response)(),
-  }),
-);
-```
-
-`allow` is your own decision about who is let in. `missing` is what
-your site answers for a path it does not have; `finalhandler` is what
-Express itself answers with. Whoever is not let in gets that answer for
-every path under `/admin`, so a route that is there and one that is not
-look the same. Staff go on to your routes as before.
-
-**3. Run the check again, and keep it where your tests run.** It fails
-when a later change lets an answer tell again.
-
-```yaml
-- name: The deployment gives no private route away
-  run: npx -p site-paths site-paths-check --url "$PREVIEW_URL" --under /admin --has /admin/reports
-  env:
-    WALL_STAFF: ${{ secrets.STAFF_SESSION_HEADER }}
-```
-
-## The wall
-
-A wall runs before your site looks a route up, and asks your function
-whether the caller is let in. That order is the point: an answer that
-is made to look the same after the route was found can still be told
-apart by how long it took.
-
-### Hono
-
-```js
-import { wall } from "site-paths";
-
-const keep = wall({ under: "/admin", allow: (request) => isStaff(request) });
-app.use(async (c, next) => ((await keep(c.req.raw)) ? c.notFound() : next()));
-```
-
-### Next.js 16
-
-```js
-// proxy.js: whoever is kept out is sent to a path the site does not
-// have, and so gets Next's own page for one.
-import { NextResponse } from "next/server";
-import { wall } from "site-paths";
-
-const keep = wall({ under: "/admin", allow: (request) => isStaff(request) });
-
-export async function proxy(request) {
-  return (await keep(request)) ? NextResponse.rewrite(new URL("/nothing-here", request.url)) : NextResponse.next();
-}
-
-export const config = { matcher: ["/admin", "/admin/:path*"] };
-```
-
-Next.js marks an answer that was sent elsewhere with a header of its
-own (`x-middleware-rewrite`), so a caller can tell that something is
-kept there. Which routes exist does not show. The check warns of it.
-
-### Anything on `Request` and `Response`
-
-```js
-import { wall } from "site-paths";
-
-const staff = wall({
-  under: "/admin",
-  allow: (request) => isStaff(request),
-  missing: (request) => notFound(request),
-});
-
-export default {
-  async fetch(request, env) {
-    return (await staff(request)) ?? site(request, env);
-  },
-};
-```
-
-`wall()` gives a function that answers with a `Response` for a caller
-it keeps out, and with `null` for a request that is the site's.
-
-### Options
-
-| Option | |
-| --- | --- |
-| `under` | The start of the part: the path itself and everything below it |
-| `match` | In place of `under`: a pattern for the paths to keep, such as `/\.js\.map$/` |
-| `allow` | Your decision. Only `true` lets a caller in: anything else, an error, or no answer in three seconds keeps the caller out |
-| `missing` | What your site answers for a path it does not have. Left out, a bare `404` is answered |
-
-On Node (`walled`), `allow` and `missing` are given the server's own
-request and response. Elsewhere (`wall`), `allow` is given the
-`Request` and `missing` returns a `Response`.
-
-### What to know
-
-- **A path is read as the most forgiving server would read it,** so no
-  other spelling of it goes round: `/Admin//reports`, `/%61dmin/reports`
-  and `/admin;v=1/reports` are all `/admin/reports`.
-- **Mounted or not, it reads the whole path.** `app.use(walled(...))`
-  and `app.use("/admin", walled(...))` keep the same part.
-- **A path that enters the part and leaves it again by dots is kept
-  too,** such as `/admin/../reports`: some servers find a route by the
-  path as it is written. So is a path of more than 64 segments,
-  wherever it leads.
-- **Keep answers out of caches.** The bare `404` says `cache-control:
-  private, no-store`. A `missing` of your own should say so too, and so
-  should what your staff are answered: a cache in between that keeps
-  either gives it to whoever asks next.
-- **`missing` has to answer.** One that calls the next handler lets the
-  caller through to the routes.
-- **Where two walls cover a path,** a caller is let in only by both.
-- **A wall does not hide what your site sends every browser.** A script
-  that names a route has given it away. The check looks for that.
-- **It does not stand before** a websocket upgrade, which Node gives to
-  no handler, or before anything your platform serves without asking
-  your server, such as static files at a CDN.
-- **It is no replacement for authorization.** It keeps the list of
-  routes from strangers. What a signed-in caller may do is still your
-  code's to decide.
-
-## The check
-
-```sh
-WALL_STAFF="cookie: session=…" WALL_CUSTOMER="cookie: session=…" \
-  npx -p site-paths site-paths-check --url https://staging.shop.example \
-    --under /admin --has /admin/reports --has /admin/export.csv --customer-can /account
-```
-
-It asks for each route you name with `--has` and for two made-up names
-of the same shape beside it, twenty times each and in no order, and
-follows no redirect. It asks as a stranger, and as a customer and as
-staff when it is given what each sends. The site it asks can be written
-in any language.
-
-| Option | |
-| --- | --- |
-| `--url` | The deployment |
-| `--under` | The start of the private part |
-| `--has` | A route in it that exists. Repeat it for more |
-| `--customer-can` | A route an ordinary signed-in customer is answered at |
-| `--rounds` | How often each path is asked for. 20 unless said |
-| `--timing fail\|warn\|off` | What a difference in time counts as. `warn` where the way to the deployment is uneven |
-| `--ignore` | A header to leave out of what is compared. Repeat it for more |
-| `WALL_STAFF`, `WALL_CUSTOMER` | In the environment: what each sends, as one header line. Never written out |
-
-It ends with **1** when something tells a route that is there from the
-names beside it:
-
-- the status, the headers or the body of an answer, or how often each
-  answer comes, to `GET` and, a few times, to `HEAD` and `OPTIONS`;
-- how long an answer takes, when the difference is more than a fifth of
-  a millisecond and more than chance gives;
-- the staff being kept out, or a route being served to whoever asks;
-- a caller you named being sent to sign in: what it sends has run out,
-  and nothing was checked as that caller;
-- the staff no longer being answered once somebody else has asked,
-  which is a cache in between keeping the other's answer.
-
-It **warns**, without failing, when a caller can tell that something is
-kept there at all, when an answer says a cache may keep it, and when
-something your site gives to anybody names a kept route: the page at
-`/`, a script it loads, a script's source map, `/robots.txt` or
-`/sitemap.xml`.
-
-It ends with **0** when nothing tells, and with **2** when it was not
-told what to check. A pass says that nothing told in what it asked: a
-warning still matters, and so does a caller you did not have it ask as.
-
-What it cannot see: a difference in time below a fifth of a
-millisecond, which somebody who asks thousands of times may still
-measure, and anything a caller learns from what the check did not
-fetch.
-
-The same check is a function, for a test of your own:
-`import { check } from "site-paths/check"`.
-
-## Being told
-
-The wall keeps a caller out. The hand-off tells you that one came.
-
-It needs an account at Toller, a hosted service that tells a site's
-owner who asked in a part that a wall keeps, and who asked for paths
-that nothing legitimate asks for, such as `/.env` or `/backup.zip`.
-Toller is not open to everybody yet: to ask for an account,
+**Being told** who came asking is the JavaScript package's
+[hand-off](docs/hand-off.md). It needs an account at Toller, a hosted
+service, which is not open to everybody yet: to ask for one,
 [open an issue](https://github.com/webodik/toller-web/issues).
-
-For a caller a wall kept out, what leaves your server is that somebody
-asked in the part, from which address and with which browser name: not
-the path and not its query. For a caller your site lets in, nothing
-leaves. Nothing in this package's code, and nothing it sends or
-answers, names the service.
-[The hand-off: how to put it in, what it sends and how it behaves](https://github.com/webodik/toller-web/blob/main/docs/hand-off.md).
-
-## What it was tried on
-
-Node.js 20, 22, 24 and 26, on every change. The wall with Express 5,
-Hono 4 and Next.js 16, each with the check: without the wall the check
-fails, with it the check passes. The wall and the hand-off are written
-against the platform's own `Request` and `Response`, and have not yet
-been run on a runtime other than Node.js.
 
 ## License
 

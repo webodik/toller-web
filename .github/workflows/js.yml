@@ -1,5 +1,6 @@
-# Runs the package's tests on every line of Node.js it says it runs on.
-name: test
+# Runs the JavaScript package's tests on every line of Node.js it says it
+# runs on.
+name: js
 
 on:
   push:
@@ -8,6 +9,10 @@ on:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: js
 
 jobs:
   test:

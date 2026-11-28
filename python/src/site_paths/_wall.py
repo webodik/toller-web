@@ -1,0 +1,54 @@
+"""What every wall shares: the part it keeps, and its bare answer."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+
+from ._paths import Reading, read
+
+#: Seconds a decision may take before the caller is kept out.
+PATIENCE = 3.0
+
+#: A bare answer that nothing is there. No cache between may keep it: it
+#: would be given to whoever asks next, the staff among them.
+NOTHING_THERE_STATUS = 404
+NOTHING_THERE_HEADERS = (
+    ("content-type", "text/plain; charset=utf-8"),
+    ("cache-control", "private, no-store"),
+)
+NOTHING_THERE_BODY = b"Not Found\n"
+
+
+class Part:
+    """The part of a site that a wall keeps.
+
+    ``under`` is the start of the part: the path itself and everything
+    below it, however a request spells it. ``match`` is a pattern for
+    the paths that are kept, in its place, tried on the plain form.
+    """
+
+    def __init__(self, under: str | None = None, match: str | re.Pattern[str] | None = None) -> None:
+        if (under is None) == (match is None):
+            raise TypeError("a wall keeps what is under a path, or what fits a pattern")
+        self._base = None if under is None else read(under).plain.rstrip("/")
+        self._pattern = None if match is None else re.compile(match)
+
+    def _holds(self, path: str) -> bool:
+        if self._pattern is not None:
+            return self._pattern.search(path) is not None
+        return path == self._base or path.startswith(f"{self._base}/")
+
+    def covers(self, readings: Iterable[Reading]) -> bool:
+        """Whether a request is in the part.
+
+        Its path stands there at some point, in some reading of it, or
+        is deeper than a path is read.
+        """
+        return any(one.deep or any(self._holds(place) for place in one.stood) for one in readings)
+
+
+def check_allow(allow: object) -> None:
+    """A wall needs the site's own decision of who is let in."""
+    if not callable(allow):
+        raise TypeError("a wall needs the site's own decision of who is let in")

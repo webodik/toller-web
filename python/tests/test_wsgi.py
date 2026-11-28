@@ -1,0 +1,98 @@
+"""The wall before a WSGI application."""
+
+import json
+import pathlib
+import unittest
+from urllib.parse import unquote_to_bytes
+
+from site_paths.wsgi import Wall
+
+VECTORS = pathlib.Path(__file__).parents[2] / "vectors"
+
+
+def site(environ, start_response):
+    """A small site: it says which path it was asked for, and has no page at /nothing-here."""
+    missing = environ["PATH_INFO"] == "/nothing-here"
+    start_response("404 Not Found" if missing else "200 OK", [("x-powered-by", "the site")])
+    return [b"no such page" if missing else b"site " + environ["PATH_INFO"].encode("latin-1")]
+
+
+def asked(app, raw, *, method="GET", written=True, **more):
+    """Asks an application as a server would: the status, the headers and the body."""
+    said = {}
+
+    def start_response(status, headers, exc_info=None):
+        said.update(status=int(status.split()[0]), headers=dict(headers))
+
+    # A server gives the path decoded, a byte to a letter, and some give
+    # the address as it was written beside.
+    environ = {"REQUEST_METHOD": method, "SCRIPT_NAME": "", "PATH_INFO": unquote_to_bytes(raw).decode("latin-1"), "QUERY_STRING": "", **more}
+    if written:
+        environ.setdefault("RAW_URI", raw + "?page=2")
+    body = b"".join(app(environ, start_response))
+    return said["status"], said["headers"], body
+
+
+def nobody(environ):
+    return False
+
+
+class Wsgi(unittest.TestCase):
+    def test_whoever_is_not_let_in_is_answered_alike_for_every_path_of_the_part(self):
+        listed = json.loads((VECTORS / "wall.json").read_text("utf-8"))
+        for part in listed["parts"]:
+            kept = Wall(site, under=part["under"], allow=nobody)
+            for path in part["kept"]:
+                status, headers, body = asked(kept, path)
+                self.assertEqual((status, body), (404, b"Not Found\n"), f"{part['under']} keeps {path}")
+                self.assertEqual(headers["cache-control"], "private, no-store")
+            for path in part["left"]:
+                self.assertEqual(asked(kept, path)[0], 200, f"{part['under']} leaves {path}")
+
+    def test_only_true_lets_a_caller_in(self):
+        def failing(environ):
+            raise RuntimeError("the session store is down")
+
+        for allow, let_in in ((lambda environ: True, True), (lambda environ: 1, False), (lambda environ: None, False), (failing, False)):
+            kept = Wall(site, under="/admin", allow=allow)
+            self.assertEqual(asked(kept, "/admin/users")[0], 200 if let_in else 404)
+        staff = Wall(site, under="/admin", allow=lambda environ: environ.get("HTTP_X_SIGNED_IN_AS") == "staff")
+        self.assertEqual(asked(staff, "/admin/users", HTTP_X_SIGNED_IN_AS="staff")[2], b"site /admin/users")
+        self.assertEqual(asked(staff, "/admin/users", HTTP_X_SIGNED_IN_AS="customer")[0], 404)
+        with self.assertRaises(TypeError):
+            Wall(site, under="/admin", allow=None)
+
+    def test_the_sites_own_answer_for_a_missing_path_is_given_where_one_is_named(self):
+        kept = Wall(site, under="/admin", allow=nobody, missing="/nothing-here")
+        there, not_there = asked(kept, "/admin/users"), asked(kept, "/admin/qzvkp")
+        self.assertEqual(there, (404, {"x-powered-by": "the site"}, b"no such page"))
+        self.assertEqual(there, not_there)
+
+        def own(environ, start_response):
+            start_response("404 Not Found", [("x-made-by", "the owner")])
+            return [b"nothing here"]
+
+        def failing(environ, start_response):
+            raise RuntimeError("the page could not be made")
+
+        self.assertEqual(asked(Wall(site, under="/admin", allow=nobody, missing=own), "/admin/users")[2], b"nothing here")
+        self.assertEqual(asked(Wall(site, under="/admin", allow=nobody, missing=failing), "/admin/users")[2], b"Not Found\n")
+
+    def test_a_path_is_read_as_written_and_as_the_server_passes_it_on(self):
+        kept = Wall(site, under="/admin", allow=nobody)
+        # A server that says nothing of how the path was written.
+        self.assertEqual(asked(kept, "/admin/../users", written=False)[0], 404)
+        # An application mounted below another is given the rest of the path.
+        self.assertEqual(asked(kept, "/users", written=False, SCRIPT_NAME="/admin")[0], 404)
+        # A percent sign the server has decoded already is not an escape.
+        self.assertEqual(asked(kept, "/%2561dmin/users")[0], 200)
+        # A proxy may be asked with the whole address.
+        self.assertEqual(asked(kept, "/about", RAW_URI="http://shop.example/admin/users?x=1")[0], 404)
+
+    def test_a_question_without_a_body_is_answered_without_one(self):
+        status, headers, body = asked(Wall(site, under="/admin", allow=nobody), "/admin/users", method="HEAD")
+        self.assertEqual((status, body, headers["content-length"]), (404, b"", "10"))
+
+
+if __name__ == "__main__":
+    unittest.main()

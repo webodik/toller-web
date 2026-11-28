@@ -1,5 +1,5 @@
-# Hands a version to npm's staging area when its tag is pushed. That
-# publishes nothing: a maintainer looks at the staged version at
+# Hands a version of the JavaScript package to npm's staging area when
+# its tag is pushed, such as `js-v0.1.2`. That publishes nothing: a maintainer looks at the staged version at
 # npmjs.com and approves it there, with two-factor authentication.
 #
 # npm knows who asks by the token GitHub gives this workflow (a trusted
@@ -10,11 +10,15 @@ name: publish
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["js-v*"]
 
 permissions:
   contents: read
   id-token: write
+
+defaults:
+  run:
+    working-directory: js
 
 jobs:
   stage:
@@ -28,6 +32,6 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - name: The tag is the version the manifest names
-        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+        run: test "js-v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - run: npm test
       - run: npm stage publish

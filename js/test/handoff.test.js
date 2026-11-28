@@ -366,7 +366,7 @@ test("a request is at the path that is the whole of it, else at the longest star
 
 test("every spelling in the list every implementation is held to reads as the list says", async () => {
   const { readFile } = await import("node:fs/promises");
-  const list = JSON.parse(await readFile(new URL("./vectors/plain.json", import.meta.url), "utf8"));
+  const list = JSON.parse(await readFile(new URL("../../vectors/plain.json", import.meta.url), "utf8"));
   for (const group of list.groups) {
     for (const [spelled, read] of group.cases) assert.equal(plain(spelled), read, `${spelled}: ${group.why}`);
   }
@@ -374,7 +374,7 @@ test("every spelling in the list every implementation is held to reads as the li
 
 test("a wall keeps every path in the list every implementation is held to, and leaves the rest", async () => {
   const { readFile } = await import("node:fs/promises");
-  const list = JSON.parse(await readFile(new URL("./vectors/wall.json", import.meta.url), "utf8"));
+  const list = JSON.parse(await readFile(new URL("../../vectors/wall.json", import.meta.url), "utf8"));
   // The path is given as the server was asked for it: an address of
   // the platform's own kind has its dots resolved before anybody sees it.
   const asked = (keep, path) => keep(new Request("https://www.shop.internal/"), { path });
