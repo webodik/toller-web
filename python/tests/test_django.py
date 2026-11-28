@@ -47,13 +47,18 @@ class Django(unittest.TestCase):
 
     def test_only_true_lets_a_caller_in_and_the_rest_of_the_site_is_untouched(self):
         ask = RequestFactory()
-        for allow, let_in in ((lambda request: True, True), (lambda request: 1, False), (lambda request: None, False), (failing, False)):
-            kept = wall(under="/admin", allow=allow)(site)
-            if let_in:
-                self.assertEqual(kept(ask.get("/admin/users")).content, b"the site")
-            else:
-                self.kept_out(kept(ask.get("/admin/users")))
-            self.assertEqual(kept(ask.get("/about")).content, b"the site")
+        # What goes wrong in a decision keeps the caller out, and is
+        # written to the site's log.
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            for allow, let_in in ((lambda request: True, True), (lambda request: 1, False), (lambda request: None, False), (failing, False)):
+                kept = wall(under="/admin", allow=allow)(site)
+                if let_in:
+                    self.assertEqual(kept(ask.get("/admin/users")).content, b"the site")
+                else:
+                    self.kept_out(kept(ask.get("/admin/users")))
+                self.assertEqual(kept(ask.get("/about")).content, b"the site")
+        self.assertEqual(len(written.output), 1)
+        self.assertIn("the session store is down", written.output[0])
         with self.assertRaises(TypeError):
             wall(under="/admin", allow=None)
 
@@ -71,7 +76,9 @@ class Django(unittest.TestCase):
         own = wall(under="/admin", allow=lambda request: False, missing=lambda request: page)(site)
         answer = own(ask.get("/admin/users"))
         self.assertEqual((answer.content, answer.headers["Cache-Control"]), (b"nothing here", "private, no-store"))
-        self.kept_out(wall(under="/admin", allow=lambda request: False, missing=failing)(site)(ask.get("/admin/users")))
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            self.kept_out(wall(under="/admin", allow=lambda request: False, missing=failing)(site)(ask.get("/admin/users")))
+        self.assertIn("the session store is down", written.output[0])
 
     def test_dots_where_a_route_has_a_parameter_do_not_lead_past_the_wall(self):
         kept = wall(under="/admin", allow=lambda request: False)(site)
@@ -88,13 +95,15 @@ class Django(unittest.TestCase):
             return True
 
         ask = AsyncRequestFactory()
-        for allow, let_in in ((in_time, True), (lambda request: True, True), (lambda request: False, False), (failing, False), (late, False)):
-            kept = wall(under="/admin", allow=allow, patience=0.05)(site_awaited)
-            answer = asyncio.run(kept(ask.get("/admin/users")))
-            if let_in:
-                self.assertEqual(answer.content, b"the site")
-            else:
-                self.kept_out(answer)
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            for allow, let_in in ((in_time, True), (lambda request: True, True), (lambda request: False, False), (failing, False), (late, False)):
+                kept = wall(under="/admin", allow=allow, patience=0.05)(site_awaited)
+                answer = asyncio.run(kept(ask.get("/admin/users")))
+                if let_in:
+                    self.assertEqual(answer.content, b"the site")
+                else:
+                    self.kept_out(answer)
+        self.assertEqual(len(written.output), 2)
 
     def test_middleware_that_would_turn_the_walls_answer_into_a_redirect_has_to_come_after_it(self):
         # Django's own middleware looks at an answer that nothing is

@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
 from ._paths import Reading, decoded_once
-from ._wall import KEPT_BY_NO_CACHE, NOTHING_THERE_BODY, NOTHING_THERE_HEADERS, NOTHING_THERE_STATUS, PATIENCE, Part, check_allow, check_missing, each_once
+from ._wall import KEPT_BY_NO_CACHE, NOTHING_THERE_BODY, NOTHING_THERE_HEADERS, NOTHING_THERE_STATUS, PATIENCE, Part, check_allow, check_missing, each_once, report
 
 Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
@@ -106,7 +106,8 @@ class Wall:
             if inspect.isawaitable(answer):
                 answer = await asyncio.wait_for(answer, self._patience)
             return answer is True
-        except Exception:
+        except Exception as failed:
+            report(failed)
             return False
 
     async def _refuse(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -131,9 +132,13 @@ class Wall:
 
             try:
                 await self._missing(scope, receive, sending)
-            except Exception:
+            except Exception as failed:
                 if started:
                     raise
+                report(failed)
+            else:
+                if not started:
+                    report(RuntimeError("what answers a caller who is kept out sent no answer"))
             if started:
                 return
         headers = [(name.encode(), value.encode()) for name, value in NOTHING_THERE_HEADERS]

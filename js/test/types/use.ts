@@ -6,7 +6,7 @@ import { check } from "site-paths/check";
 import { handed, walled } from "site-paths/node";
 
 const staff = wall({ under: "/admin", allow: (request) => request.headers.get("x-staff") === "yes" });
-const maps = wall({ match: /\.js\.map$/, allow: () => false, missing: () => new Response("no", { status: 404 }) });
+const maps = wall({ match: /\.js\.map$/, allow: () => false, missing: () => new Response("no", { status: 404 }), failed: (error) => console.error(error) });
 // @ts-expect-error a wall keeps what is under a path or what fits a pattern, and not both
 wall({ under: "/admin", match: /x/, allow: () => true });
 // @ts-expect-error a wall needs the site's own decision

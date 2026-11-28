@@ -16,6 +16,8 @@ export type WallSettings<Request extends Asked = Asked, Response = unknown> = Pa
   missing?: (request: Request, response: Response) => unknown;
   /** Milliseconds `allow` may take before the caller is kept out. 3000 when left out. */
   patience?: number;
+  /** Told of what went wrong in `allow` or `missing`. Left out, it is written with `console.error`. */
+  failed?: (error: unknown) => void;
 };
 
 /** A handler of Node's kind, as Express and others take it. */

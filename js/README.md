@@ -136,10 +136,16 @@ it keeps out, and with `null` for a request that is the site's.
 
 | Option | |
 | --- | --- |
-| `under` | The start of the part: the path itself and everything below it |
-| `match` | In place of `under`: a pattern for the paths to keep, such as `/\.js\.map$/` |
+| `under` | The start of the part: the path itself and everything below it. `/` is the whole site |
+| `match` | In place of `under`: a pattern for the paths to keep, such as `/\.js\.map$/`. It is not cut short: a pattern that can take long on a long path is yours to avoid |
 | `allow` | Your decision. Only `true` lets a caller in: anything else, an error, or no answer in three seconds keeps the caller out |
-| `missing` | What your site answers for a path it does not have. Left out, a bare `404` is answered |
+| `missing` | What your site answers for a path it does not have. Left out, and where it fails or (with `wall`) returns what is no `Response`, a bare `404` is answered |
+| `failed` | Told of what went wrong in `allow` or `missing`, so that a mistake there does not keep your staff out unseen. Left out, it is written with `console.error` |
+
+A wall cannot be made with no part or two, with a start or a pattern
+that names nothing, or with no `allow`: a wall that keeps nothing, or
+everything by a setting that was not made, is not one to find out
+about later.
 
 On Node (`walled`), `allow` and `missing` are given the server's own
 request and response. Elsewhere (`wall`), `allow` is given the
@@ -156,10 +162,17 @@ request and response. Elsewhere (`wall`), `allow` is given the
   too,** such as `/admin/../reports`: some servers find a route by the
   path as it is written. So is a path of more than 64 segments,
   wherever it leads.
-- **Keep answers out of caches.** The bare `404` says `cache-control:
-  private, no-store`. A `missing` of your own should say so too, and so
-  should what your staff are answered: a cache in between that keeps
-  either gives it to whoever asks next.
+- **No cache may keep what a caller who is kept out is answered.** The
+  wall says `cache-control: private, no-store` on it, whatever made the
+  answer. What your staff are answered is yours to mark the same: a
+  cache in between that keeps it gives it to whoever asks next, and
+  never asks the wall.
+- **A wall hides which routes its part has, and not that a part is
+  kept.** Your site's own `404` may say otherwise of caches than the
+  wall's answer does, which tells the two apart; the check notes that
+  with a warning and does not fail for it. If it matters to you, have
+  your site's page for a missing path say `cache-control: private,
+  no-store` as well, and give that page as `missing`.
 - **`missing` has to answer.** One that calls the next handler lets the
   caller through to the routes.
 - **Where two walls cover a path,** a caller is let in only by both.
@@ -256,6 +269,15 @@ Hono 4 and Next.js 16, each with the check: without the wall the check
 fails, with it the check passes. The wall and the hand-off are written
 against the platform's own `Request` and `Response`, and have not yet
 been run on a runtime other than Node.js.
+
+## Changes
+
+**0.1.5.** A wall whose start or pattern names nothing is refused when
+it is made: `under: ""` kept the whole site. What a `missing` of your
+own answers says `cache-control: private, no-store`, whatever it said
+of caches itself; where it returns what is no `Response`, the bare
+`404` is answered. What goes wrong in `allow` or `missing` is told to
+`failed`, and written with `console.error` where there is none.
 
 ## License
 

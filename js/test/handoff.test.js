@@ -296,11 +296,19 @@ test("only an answer of true lets a caller in, and a wall stands when nothing el
   // own and is decided all the same, at once.
   there.state.down = true;
   const said = { value: true };
+  const went_wrong = [];
   const handle = handoff({
     host: there.host,
     key: KEY,
     patience: 2_000,
-    walls: [{ under: "/admin", patience: 50, allow: () => (typeof said.value === "function" ? said.value() : said.value) }],
+    walls: [
+      {
+        under: "/admin",
+        patience: 50,
+        allow: () => (typeof said.value === "function" ? said.value() : said.value),
+        failed: (error) => went_wrong.push(error.message),
+      },
+    ],
   });
   const began = performance.now();
   assert.equal(await handle(get("/admin/reports"), from("203.0.113.7")), null);
@@ -320,6 +328,9 @@ test("only an answer of true lets a caller in, and a wall stands when nothing el
     assert.equal(answer?.status, 404, String(not_true));
     await answer.text();
   }
+  // Of an answer that is not `true` nothing went wrong; of a decision
+  // that failed, and of one that did not come, the owner is told.
+  assert.deepEqual(went_wrong, ["the sign-in is down", "a wall's decision did not come in 50 milliseconds"]);
   // By itself, with no address to hand anything over to.
   const keep = wall({ match: /\.js\.map$/, allow: (request) => request.headers.get("x-team") === "build" });
   assert.equal((await keep(get("/assets/app.js.map"))).status, 404);
@@ -332,8 +343,10 @@ test("only an answer of true lets a caller in, and a wall stands when nothing el
     missing: () => {
       throw new Error("the page could not be made");
     },
+    failed: (error) => went_wrong.push(error.message),
   });
   assert.equal((await failing(get("/admin"))).status, 404);
+  assert.equal(went_wrong.at(-1), "the page could not be made");
   assert.throws(() => wall({ under: "/admin" }), TypeError);
   assert.throws(() => wall({ allow: () => true }), TypeError);
 });
@@ -440,6 +453,49 @@ test("a pattern keeps every request it fits, whatever marks it was written with,
     assert.equal(answer.headers.get("cache-control"), "private, no-store");
   }
   assert.throws(() => wall({ match: "/admin", allow: () => true }), TypeError);
+});
+
+test("a wall that names nothing is not made, and what goes wrong in its owner's code is told", async (t) => {
+  // A setting that was read from nowhere names nothing, and would keep
+  // the whole of a site.
+  for (const told of [{ under: "" }, { under: " " }, { match: new RegExp("") }]) {
+    assert.throws(() => wall({ ...told, allow: () => true }), TypeError, JSON.stringify(told));
+  }
+  assert.equal((await wall({ under: "/", allow: () => false })(get("/about")))?.status, 404);
+
+  // What goes wrong keeps the caller out, and the owner's function is
+  // told of it.
+  const told = [];
+  const failing = wall({
+    under: "/admin",
+    allow: () => {
+      throw new Error("the list of the staff could not be read");
+    },
+    missing: () => {
+      throw new Error("the page could not be made");
+    },
+    failed: (error) => told.push(error.message),
+  });
+  assert.equal((await failing(get("/admin/users")))?.status, 404);
+  assert.deepEqual(told, ["the list of the staff could not be read", "the page could not be made"]);
+  // With no such function it is written where the platform writes what
+  // goes wrong. So is a decision that did not come in time.
+  const written = t.mock.method(console, "error", () => {});
+  assert.equal((await wall({ under: "/admin", allow: () => new Promise(() => {}), patience: 20 })(get("/admin/users")))?.status, 404);
+  assert.equal(written.mock.callCount(), 1);
+  assert.match(String(written.mock.calls[0].arguments[1]), /did not come in 20 milliseconds/);
+});
+
+test("what a caller who is kept out gets is an answer that no cache may keep, whoever made it", async () => {
+  const says_otherwise = () => new Response("nothing here", { status: 404, headers: { "cache-control": "public, max-age=60", "x-made-by": "the owner" } });
+  const answer = await wall({ under: "/admin", allow: () => false, missing: says_otherwise })(get("/admin/users"));
+  assert.deepEqual([answer.status, await answer.text(), answer.headers.get("cache-control"), answer.headers.get("x-made-by")], [404, "nothing here", "private, no-store", "the owner"]);
+  // What is no answer is answered for with the wall's own, and told.
+  for (const none of ["nothing here", 404, {}, undefined, null]) {
+    const told = [];
+    const bare = await wall({ under: "/admin", allow: () => false, missing: () => none, failed: (error) => told.push(error) })(get("/admin/users"));
+    assert.deepEqual([bare.status, await bare.text(), told.length], [404, "Not Found\n", 1], JSON.stringify(none));
+  }
 });
 
 test("of a caller a wall keeps out, the owner is told the part and nothing of what was asked there", async (t) => {

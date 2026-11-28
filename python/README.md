@@ -165,10 +165,15 @@ MIDDLEWARE = [
 
 | Option | |
 | --- | --- |
-| `under` | The start of the part, as a visitor asks for it: the path itself and everything below it |
-| `match` | In place of `under`: a pattern for the paths to keep, such as `r"\.js\.map$"` |
-| `allow` | Your decision. Only `True` lets a caller in: anything else, or an error, keeps the caller out. So does a decision that is awaited and does not come in three seconds |
-| `missing` | What answers a caller who is kept out, in place of the plain `404`: your site's page for a path it does not have. For ASGI and WSGI an application, which a response of Starlette's or Werkzeug's is. It is given the request as it came, and is not your site: nothing that is kept out is passed on to it. Where it fails or sends nothing, the plain `404` is answered. For Django: a function that returns the answer; left out, Django's own page for a missing path |
+| `under` | The start of the part, as a visitor asks for it: the path itself and everything below it. `/` is the whole site |
+| `match` | In place of `under`: a pattern for the paths to keep, such as `r"\.js\.map$"`. It is not cut short: a pattern that can take long on a long path is yours to avoid |
+| `allow` | Your decision. Only `True` lets a caller in: anything else, or an error, keeps the caller out. So does a decision that is awaited and does not come in three seconds. What went wrong is written to the logger `site_paths`, so that a mistake there does not keep your staff out unseen |
+| `missing` | What answers a caller who is kept out, in place of the plain `404`: your site's page for a path it does not have. For ASGI and WSGI an application, which a response of Starlette's or Werkzeug's is. It is given the request as it came, and is not your site: nothing that is kept out is passed on to it. Where it fails or sends nothing, the plain `404` is answered, and what went wrong is written as for `allow`. For Django: a function that returns the answer; left out, Django's own page for a missing path |
+
+A wall cannot be made with no part or two, with a start or a pattern
+that names nothing, or with no `allow`: a wall that keeps nothing, or
+everything by a setting that was not made, is not one to find out
+about later.
 
 ### What to know
 
@@ -215,6 +220,10 @@ publishes. No cache or CDN was put in front. It reads a path by the same two
 lists that the JavaScript package beside it is held to.
 
 ## Changes
+
+**0.2.1.** A wall whose start or pattern names nothing is refused when
+it is made: `under=""` kept the whole site. What goes wrong in `allow`
+or `missing` is written to the logger `site_paths`.
 
 **0.2.0.** `missing` is an application, and no longer a path. In 0.1.0
 a path given as `missing` had the site itself asked for that path. A

@@ -43,7 +43,7 @@ from django.utils.decorators import sync_and_async_middleware
 from django.utils.module_loading import import_string
 
 from ._paths import Reading, decoded_once
-from ._wall import KEPT_BY_NO_CACHE, PATIENCE, Part, check_allow, check_missing, each_once
+from ._wall import KEPT_BY_NO_CACHE, PATIENCE, Part, check_allow, check_missing, each_once, report
 
 #: Where a server keeps the address it was asked for, as it was written.
 _AS_WRITTEN = ("RAW_URI", "REQUEST_URI")
@@ -126,7 +126,8 @@ def wall(
         if missing is not None:
             try:
                 answer = missing(request)
-            except Exception:
+            except Exception as failed:
+                report(failed)
                 answer = None
         if answer is None:
             # The page Django itself makes where no route is found.
@@ -144,7 +145,8 @@ def wall(
                 if part.covers(_readings(request)):
                     try:
                         let_in = (await asyncio.wait_for(decide(request), patience)) is True
-                    except Exception:
+                    except Exception as failed:
+                        report(failed)
                         let_in = False
                     if not let_in:
                         # Django's page is made as Django makes any, in a thread.
@@ -157,7 +159,8 @@ def wall(
             if part.covers(_readings(request)):
                 try:
                     let_in = allow(request) is True
-                except Exception:
+                except Exception as failed:
+                    report(failed)
                     let_in = False
                 if not let_in:
                     return refuse(request)

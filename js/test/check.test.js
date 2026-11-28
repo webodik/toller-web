@@ -13,7 +13,9 @@ const ROUTES = ["/admin/users", "/admin/export.csv"];
 // A small site: a page whose script names a route, an account for
 // whoever is signed in, and two routes for the staff. `before` stands
 // before its routes, as a wall does, and `answer` may answer in the
-// site's place.
+// site's place. Its page for a path it does not have says of caches
+// what a wall says, so that nothing in the answer tells that a part is
+// kept.
 async function site({ before = (_request, _response, next) => next(), answer = () => false } = {}) {
   let number = 0;
   const server = createServer((request, response) => {
@@ -32,18 +34,18 @@ async function site({ before = (_request, _response, next) => next(), answer = (
         response.statusCode = who === "session=of-the-staff" ? 200 : who ? 403 : 401;
         return response.end(response.statusCode === 200 ? "rows" : "no");
       }
-      response.statusCode = 404;
-      response.end("no such page");
+      no_page(request, response);
     });
   });
   await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
   return { url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((closed) => server.close(closed)) };
 }
 
-const no_page = (_request, response) => {
+function no_page(_request, response) {
   response.statusCode = 404;
+  response.setHeader("cache-control", "private, no-store");
   response.end("no such page");
-};
+}
 const said = (found, level) => found.lines.filter((line) => line.level === level).map((line) => line.text);
 
 test("a deployment that keeps its staff's routes passes, and is told what its own script gives away", async (t) => {
@@ -84,6 +86,7 @@ test("a page for a missing path that names the path asked for does not fail a de
   const names_it = (request, response) => {
     const text = `<pre>Cannot ${request.method} ${request.url}</pre>`;
     response.statusCode = 404;
+    response.setHeader("cache-control", "private, no-store");
     response.setHeader("content-length", Buffer.byteLength(text));
     response.setHeader("etag", `W/"${Buffer.from(text).toString("base64")}"`);
     response.end(request.method === "HEAD" ? undefined : text);

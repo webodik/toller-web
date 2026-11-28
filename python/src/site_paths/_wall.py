@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable
 
 from ._paths import Reading, read
+
+#: Where what goes wrong in a wall's owner's code is written.
+_LOG = logging.getLogger("site_paths")
 
 #: Seconds a decision may take before the caller is kept out.
 PATIENCE = 3.0
@@ -32,6 +36,12 @@ class Part:
     def __init__(self, under: str | None = None, match: str | re.Pattern[str] | None = None) -> None:
         if (under is None) == (match is None):
             raise TypeError("a wall keeps what is under a path, or what fits a pattern")
+        # A setting that was read from nowhere names nothing, and would
+        # keep the whole of a site.
+        if under is not None and not under.strip():
+            raise ValueError("the start of a wall's part names nothing: the whole of a site is `/`")
+        if match is not None and not (match if isinstance(match, str) else match.pattern).strip():
+            raise ValueError("the pattern of a wall names nothing: the whole of a site is under `/`")
         self._base = None if under is None else read(under).plain.rstrip("/")
         self._pattern = None if match is None else re.compile(match)
 
@@ -67,5 +77,14 @@ def check_missing(missing: object) -> None:
 
 
 def each_once(spelled: Iterable[bytes]) -> list[Reading]:
-    """Reads each spelling of a request's path once. Mostly they are one."""
-    return [read(one) for one in dict.fromkeys(spelled)]
+    """Reads each spelling of a request's path once, and no more of it than a wall asks. Mostly they are one."""
+    return [read(one, whole=False) for one in dict.fromkeys(spelled)]
+
+
+def report(failed: BaseException) -> None:
+    """Writes what went wrong in the owner's code to the site's log.
+
+    A mistake in a decision keeps everybody out, the staff among them:
+    it is not to do so unseen.
+    """
+    _LOG.error("A wall went on without its owner's code, which failed: %r", failed, exc_info=failed)

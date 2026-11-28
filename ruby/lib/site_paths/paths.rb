@@ -31,7 +31,7 @@ module SitePaths
 
     # Reads a path as it was asked for, escapes and all. A wall asks only
     # where a path stands and whether it is deeper than paths are read:
-    # with `whole` false no more of a path is read than says that.
+    # with `whole` false its segments are read no further than says that.
     def read(path, whole: true)
       # The path's bytes: an escape is the byte it names. Bytes that are
       # no letter read as the mark for one.

@@ -21,6 +21,8 @@ export type WallSettings = Part & {
   missing?: (request: Request, told: Told) => Response | Promise<Response>;
   /** Milliseconds `allow` may take before the caller is kept out. 3000 when left out. */
   patience?: number;
+  /** Told of what went wrong in `allow` or `missing`. Left out, it is written with `console.error`. */
+  failed?: (error: unknown) => void;
 };
 
 /** The settings of a site's hand-off. */

@@ -52,9 +52,14 @@ class Wsgi(unittest.TestCase):
         def failing(environ):
             raise RuntimeError("the session store is down")
 
-        for allow, let_in in ((lambda environ: True, True), (lambda environ: 1, False), (lambda environ: None, False), (failing, False)):
-            kept = Wall(site, under="/admin", allow=allow)
-            self.assertEqual(asked(kept, "/admin/users")[0], 200 if let_in else 404)
+        # What goes wrong in a decision keeps the caller out, and is
+        # written to the site's log.
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            for allow, let_in in ((lambda environ: True, True), (lambda environ: 1, False), (lambda environ: None, False), (failing, False)):
+                kept = Wall(site, under="/admin", allow=allow)
+                self.assertEqual(asked(kept, "/admin/users")[0], 200 if let_in else 404)
+        self.assertEqual(len(written.output), 1)
+        self.assertIn("the session store is down", written.output[0])
         staff = Wall(site, under="/admin", allow=lambda environ: environ.get("HTTP_X_SIGNED_IN_AS") == "staff")
         self.assertEqual(asked(staff, "/admin/users", HTTP_X_SIGNED_IN_AS="staff")[2], b"site /admin/users")
         self.assertEqual(asked(staff, "/admin/users", HTTP_X_SIGNED_IN_AS="customer")[0], 404)
@@ -103,10 +108,13 @@ class Wsgi(unittest.TestCase):
             raise RuntimeError("the page could not be made")
             yield b""
 
-        for missing in (None, says_otherwise, begun_as_it_is_read, nothing_at_all, failing, failing_as_it_is_read):
-            with self.subTest(missing):
-                status, headers, body = asked(Wall(site, under="/admin", allow=nobody, missing=missing), "/admin/users")
-                self.assertEqual((status, headers["cache-control"], bool(body)), (404, "private, no-store", True))
+        # What is no answer, and what fails, is written to the site's log.
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            for missing in (None, says_otherwise, begun_as_it_is_read, nothing_at_all, failing, failing_as_it_is_read):
+                with self.subTest(missing):
+                    status, headers, body = asked(Wall(site, under="/admin", allow=nobody, missing=missing), "/admin/users")
+                    self.assertEqual((status, headers["cache-control"], bool(body)), (404, "private, no-store", True))
+        self.assertEqual(len(written.output), 3)
         # An answer that is closed when it has been read is closed still.
         closed = []
 

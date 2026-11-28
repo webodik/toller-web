@@ -31,6 +31,8 @@
 // (`wall`, below). It is decided here, by the site's own function, and
 // depends on nothing elsewhere.
 
+import { KEPT_BY_NO_CACHE, written } from "./shared.js";
+
 const LIST_PATH = "/_edge/v1/paths";
 // An owner's check of the hand-off asks a path with a word in this
 // parameter. Nothing here knows such a request from any other: it is
@@ -67,7 +69,7 @@ const DEEPEST = 64;
 // `/admin/../users` stands in `/admin` to that server though its plain
 // form is `/users`. A wall compares its part with all of them. `deep`
 // says that the path has more segments than are read.
-function read(path) {
+function read(path, whole = true) {
   // The path's bytes: an escape is the byte it names, and a letter that
   // is written out is the bytes it is escaped as, so that a letter
   // beyond ASCII reads the same either way.
@@ -95,10 +97,14 @@ function read(path) {
   const stood = [];
   let segments = 0;
   let slash = merged.endsWith("/");
-  for (const whole of merged.split("/")) {
-    const piece = whole.split(";")[0];
+  for (const segment of merged.split("/")) {
+    const piece = segment.split(";")[0];
     if (piece === "") continue;
     segments += 1;
+    // A wall asks only where a path stands and whether it is deeper
+    // than paths are read: its segments are read no further than says
+    // that.
+    if (!whole && segments > DEEPEST) break;
     if (piece === "." || piece === "..") {
       if (piece === "..") kept.pop();
       slash = true;
@@ -118,8 +124,8 @@ function read(path) {
 // dots resolved before anybody sees it, and the server's router may be
 // looking at the path as it was written.
 function readings(url, told) {
-  const read_of = [read(url.pathname)];
-  if (typeof told.path === "string") read_of.push(read(told.path));
+  const read_of = [read(url.pathname, false)];
+  if (typeof told.path === "string") read_of.push(read(told.path, false));
   return read_of;
 }
 
@@ -163,8 +169,10 @@ function listed(list, path) {
 const NOTHING_THERE = () =>
   new Response("Not Found\n", {
     status: 404,
-    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store" },
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": KEPT_BY_NO_CACHE },
   });
+// A decision that did not come in time.
+const LATE = Symbol("late");
 
 // One wall, as requests are compared with it.
 //
@@ -179,13 +187,33 @@ const NOTHING_THERE = () =>
 //   missing   what the site answers for a path it does not have: given
 //             the request, it returns that answer. Left out, a bare 404
 //             is answered, which may differ from the site's own and so
-//             show that something is kept here, though not what
-function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000 }) {
+//             show that something is kept here, though not what. Where
+//             it fails or returns no answer, the bare 404 is answered.
+//             Whatever answers, the answer says that no cache may keep
+//             it
+//   failed    told of what went wrong in `allow` or `missing`, for the
+//             owner's log. Left out, it is written where the platform
+//             writes what goes wrong
+function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000, failed = written }) {
   if (typeof allow !== "function") throw new TypeError("a wall needs the site's own decision of who is let in");
   if ((under === undefined) === (match === undefined)) {
     throw new TypeError("a wall keeps what is under a path, or what fits a pattern");
   }
   if (match !== undefined && !(match instanceof RegExp)) throw new TypeError("a wall's pattern is a regular expression");
+  // A setting that was read from nowhere names nothing, and would keep
+  // the whole of a site.
+  if (under !== undefined && (typeof under !== "string" || under.trim() === "")) {
+    throw new TypeError("the start of a wall's part names nothing: the whole of a site is `/`");
+  }
+  if (match !== undefined && ["", "(?:)"].includes(match.source.trim())) {
+    throw new TypeError("the pattern of a wall names nothing: the whole of a site is under `/`");
+  }
+  // Whatever goes wrong in telling of it changes nothing.
+  const tell = (error) => {
+    try {
+      failed(error);
+    } catch {}
+  };
   const base = under === undefined ? null : plain(under).replace(/\/$/, "");
   // A pattern marked to go on from where it last stopped would fit only
   // some of the times it is tried: it is tried without those marks.
@@ -199,21 +227,33 @@ function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000
       let waiting;
       try {
         const late = new Promise((done) => {
-          waiting = setTimeout(done, patience, false);
+          waiting = setTimeout(done, patience, LATE);
         });
-        return (await Promise.race([allow(request, told), late])) === true;
-      } catch {
+        const answer = await Promise.race([allow(request, told), late]);
+        if (answer === LATE) tell(new Error(`a wall's decision did not come in ${patience} milliseconds`));
+        return answer === true;
+      } catch (error) {
+        tell(error);
         return false;
       } finally {
         clearTimeout(waiting);
       }
     },
     // The answer for a caller who is kept out. Whatever goes wrong in
-    // making it, the caller is still kept out.
+    // making it, the caller is still kept out, and with the wall's own
+    // answer.
     async refuse(request, told) {
       try {
-        return (await missing(request, told)) ?? NOTHING_THERE();
-      } catch {
+        const answer = await missing(request, told);
+        // A word of the server's own kind, for what answers there.
+        if (typeof answer === "symbol") return answer;
+        if (!(answer instanceof Response)) throw new TypeError("what answers a caller who is kept out returned no `Response`");
+        // Whoever made the answer, no cache between may keep it.
+        const headers = new Headers(answer.headers);
+        headers.set("cache-control", KEPT_BY_NO_CACHE);
+        return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers });
+      } catch (error) {
+        tell(error);
         return NOTHING_THERE();
       }
     },

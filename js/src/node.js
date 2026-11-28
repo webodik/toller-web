@@ -29,6 +29,7 @@
 
 import { Readable } from "node:stream";
 import { handoff, wall } from "./handoff.js";
+import { KEPT_BY_NO_CACHE, written } from "./shared.js";
 
 // Headers of an answer that belong to the connection it came on, or say
 // how it was packed on the way here.
@@ -40,14 +41,17 @@ const OF_THE_WAY = ["connection", "keep-alive", "transfer-encoding", "content-en
 // answer.
 const BY_THE_SITE = Symbol("the site's own answer for a path it does not have");
 function of_the_server(one) {
+  const failed = one.failed ?? written;
   return {
     under: one.under,
     match: one.match,
     patience: one.patience,
+    failed,
     allow: (_asked, told) => one.allow(told.node.request, told.node.response),
     missing: one.missing
       ? (_asked, told) => {
           told.node.missing = one.missing;
+          told.node.failed = failed;
           return BY_THE_SITE;
         }
       : undefined,
@@ -94,8 +98,29 @@ function write(answer, request, response) {
 function nothing_there(response) {
   response.statusCode = 404;
   response.setHeader("content-type", "text/plain; charset=utf-8");
-  response.setHeader("cache-control", "private, no-store");
+  response.setHeader("cache-control", KEPT_BY_NO_CACHE);
   response.end("Not Found\n");
+}
+
+// Has an answer that the site's own function writes say that no cache
+// between may keep it, whatever the function says of caches: said
+// before the function runs, and again as the answer's headers are
+// written, without what is said of caches there.
+function uncached(response) {
+  const write_head = response.writeHead;
+  response.setHeader("cache-control", KEPT_BY_NO_CACHE);
+  response.writeHead = function (status, ...more) {
+    const said = more.at(-1);
+    if (Array.isArray(said)) {
+      // Names and values in turn, or pairs of them.
+      const pairs = Array.isArray(said[0]) ? said : said.flatMap((name, at) => (at % 2 === 0 ? [[name, said[at + 1]]] : []));
+      more[more.length - 1] = pairs.filter(([name]) => String(name).toLowerCase() !== "cache-control");
+    } else if (said && typeof said === "object") {
+      more[more.length - 1] = Object.fromEntries(Object.entries(said).filter(([name]) => name.toLowerCase() !== "cache-control"));
+    }
+    this.setHeader("cache-control", KEPT_BY_NO_CACHE);
+    return write_head.call(this, status, ...more);
+  };
 }
 
 export function handed({ behind, walls = [], ...settings }) {
@@ -120,11 +145,16 @@ export function handed({ behind, walls = [], ...settings }) {
 }
 
 // Has the site's own function answer that nothing is there. Should it
-// fail before it has answered, a bare answer says so.
-function by_the_site(told, request, response) {
+// fail before it has answered, at once or later, a bare answer says so,
+// and what went wrong is told.
+async function by_the_site(told, request, response) {
+  uncached(response);
   try {
-    return told.node.missing(request, response);
-  } catch {
+    await told.node.missing(request, response);
+  } catch (error) {
+    try {
+      told.node.failed(error);
+    } catch {}
     if (!response.headersSent) nothing_there(response);
   }
 }

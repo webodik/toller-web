@@ -71,9 +71,16 @@ class Asgi(unittest.TestCase):
         def failing(scope):
             raise RuntimeError("the session store is down")
 
-        for allow, let_in in ((lambda scope: True, True), (in_time, True), (lambda scope: 1, False), (lambda scope: None, False), (failing, False), (late, False)):
-            kept = Wall(site, under="/admin", allow=allow, patience=0.05)
-            self.assertEqual(answer(asked(kept, "/admin/users"))[0], 200 if let_in else 404)
+        # What goes wrong in a decision keeps the caller out, and is
+        # written to the site's log: a failure, and a decision that did
+        # not come in time.
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            for allow, let_in in ((lambda scope: True, True), (in_time, True), (lambda scope: 1, False), (lambda scope: None, False), (failing, False), (late, False)):
+                kept = Wall(site, under="/admin", allow=allow, patience=0.05)
+                self.assertEqual(answer(asked(kept, "/admin/users"))[0], 200 if let_in else 404)
+        self.assertEqual(len(written.output), 2)
+        self.assertIn("the session store is down", written.output[0])
+        self.assertIn("TimeoutError", written.output[1])
         with self.assertRaises(TypeError):
             Wall(site, under="/admin", allow=None)
 
@@ -118,10 +125,14 @@ class Asgi(unittest.TestCase):
         async def failing(scope, receive, send):
             raise RuntimeError("the page could not be made")
 
-        for missing in (None, says_otherwise, nothing_at_all, failing):
-            with self.subTest(missing):
-                status, headers, body = answer(asked(Wall(site, under="/admin", allow=nobody, missing=missing), "/admin/users"))
-                self.assertEqual((status, headers["cache-control"], bool(body)), (404, "private, no-store", True))
+        # What is no answer, and what fails, is written to the site's log.
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            for missing in (None, says_otherwise, nothing_at_all, failing):
+                with self.subTest(missing):
+                    status, headers, body = answer(asked(Wall(site, under="/admin", allow=nobody, missing=missing), "/admin/users"))
+                    self.assertEqual((status, headers["cache-control"], bool(body)), (404, "private, no-store", True))
+        self.assertEqual(len(written.output), 2)
+        self.assertIn("the page could not be made", written.output[1])
 
     def test_a_path_is_read_as_written_and_as_the_server_passes_it_on(self):
         kept = Wall(site, under="/admin", allow=nobody)

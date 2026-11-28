@@ -39,8 +39,13 @@ class Reading(NamedTuple):
     deep: bool
 
 
-def read(path: str | bytes) -> Reading:
-    """Reads a path as it was asked for, escapes and all."""
+def read(path: str | bytes, whole: bool = True) -> Reading:
+    """Reads a path as it was asked for, escapes and all.
+
+    A wall asks only where a path stands and whether it is deeper than
+    paths are read: with ``whole`` false its segments are read no
+    further than says that.
+    """
     asked = path.encode("utf-8", "surrogatepass") if isinstance(path, str) else bytes(path)
     # The path's bytes: an escape is the byte it names.
     decoded = bytearray()
@@ -58,11 +63,13 @@ def read(path: str | bytes) -> Reading:
     segments = 0
     ends_in_slash = merged.endswith("/")
     slash = ends_in_slash
-    for whole in merged.split("/"):
-        piece = whole.split(";", 1)[0]
+    for segment in merged.split("/"):
+        piece = segment.split(";", 1)[0]
         if piece == "":
             continue
         segments += 1
+        if not whole and segments > DEEPEST:
+            break
         if piece in (".", ".."):
             if piece == ".." and kept:
                 kept.pop()

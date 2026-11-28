@@ -108,6 +108,45 @@ test("a wall on Node's own server decides with the server's request and answers 
   assert.equal(await (await fetch(`${alone}/`)).text(), "the site");
 });
 
+test("on Node the site's own answer is kept from caches, and what goes wrong in it is told", async (t) => {
+  const told = [];
+  const pages = {
+    // The site's own page says otherwise of caches, where it sets its
+    // headers and where it writes them.
+    "/admin/set": (request, response) => {
+      response.setHeader("cache-control", "public, max-age=60");
+      response.statusCode = 404;
+      response.end("no such page");
+    },
+    "/admin/written": (request, response) => {
+      response.writeHead(404, { "Cache-Control": "public, max-age=60", "x-powered-by": "the site" });
+      response.end("no such page");
+    },
+    // One that fails, at once and later.
+    "/admin/failing": () => {
+      throw new Error("the page could not be made");
+    },
+    "/admin/failing-later": async () => {
+      await new Promise((later) => setTimeout(later, 5));
+      throw new Error("the page could not be made later");
+    },
+  };
+  const keep = walled({ under: "/admin", allow: () => false, missing: (request, response) => pages[request.url](request, response), failed: (error) => told.push(error.message) });
+  const server = createServer((request, response) => keep(request, response, () => response.end("the site")));
+  await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
+  t.after(() => new Promise((closed) => server.close(closed)));
+  const site = `http://127.0.0.1:${server.address().port}`;
+  for (const path of ["/admin/set", "/admin/written"]) {
+    const answer = await fetch(site + path);
+    assert.deepEqual([answer.status, await answer.text(), answer.headers.get("cache-control")], [404, "no such page", "private, no-store"], path);
+  }
+  for (const path of ["/admin/failing", "/admin/failing-later"]) {
+    const answer = await fetch(site + path);
+    assert.deepEqual([answer.status, await answer.text(), answer.headers.get("cache-control")], [404, "Not Found\n", "private, no-store"], path);
+  }
+  assert.deepEqual(told, ["the page could not be made", "the page could not be made later"]);
+});
+
 test("a wall that is mounted on a path, as Express mounts one, still reads the whole path", async (t) => {
   // Express gives a handler that is mounted on a path only the rest of
   // the path in `url`, and keeps the whole of it in `originalUrl`. A

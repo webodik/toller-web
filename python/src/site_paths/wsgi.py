@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from ._paths import Reading, decoded_once
-from ._wall import KEPT_BY_NO_CACHE, NOTHING_THERE_BODY, NOTHING_THERE_HEADERS, NOTHING_THERE_STATUS, Part, check_allow, check_missing, each_once
+from ._wall import KEPT_BY_NO_CACHE, NOTHING_THERE_BODY, NOTHING_THERE_HEADERS, NOTHING_THERE_STATUS, Part, check_allow, check_missing, each_once, report
 
 Environ = dict[str, Any]
 StartResponse = Callable[..., Any]
@@ -116,7 +116,8 @@ class Wall:
     def _allows(self, environ: Environ) -> bool:
         try:
             return self._allow(environ) is True
-        except Exception:
+        except Exception as failed:
+            report(failed)
             return False
 
     def _refuse(self, environ: Environ, start_response: StartResponse) -> Iterable[bytes]:
@@ -138,12 +139,14 @@ class Wall:
                 # part of it is asked for, so that part is asked for.
                 rest = iter(answer)
                 first = next(rest, b"")
-            except Exception:
+            except Exception as failed:
                 if started:
                     raise
+                report(failed)
             else:
                 if started:
                     return _Begun(first, rest, answer)
+                report(RuntimeError("what answers a caller who is kept out started no answer"))
             _close(answer)
         headers = [*NOTHING_THERE_HEADERS, ("content-length", str(len(NOTHING_THERE_BODY)))]
         start_response(f"{NOTHING_THERE_STATUS} Not Found", headers)

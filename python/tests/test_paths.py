@@ -27,14 +27,14 @@ class Reading(unittest.TestCase):
         for one in listed["parts"]:
             part = Part(under=one["under"])
             for path in one["kept"]:
-                self.assertTrue(part.covers([read(path)]), f"{one['under']} keeps {path}")
+                self.assertTrue(part.covers([read(path, whole=False)]), f"{one['under']} keeps {path}")
             for path in one["left"]:
-                self.assertFalse(part.covers([read(path)]), f"{one['under']} leaves {path}")
+                self.assertFalse(part.covers([read(path, whole=False)]), f"{one['under']} leaves {path}")
         # A path with more segments than a path is read to is kept by
         # every wall, wherever it leads.
         staff = Part(under="/admin")
-        self.assertFalse(staff.covers([read("/x" * listed["deepest"])]))
-        self.assertTrue(staff.covers([read("/x" * (listed["deepest"] + 1))]))
+        self.assertFalse(staff.covers([read("/x" * listed["deepest"], whole=False)]))
+        self.assertTrue(staff.covers([read("/x" * (listed["deepest"] + 1), whole=False)]))
 
     def test_a_pattern_is_tried_on_every_place_a_path_stands_at(self):
         maps = Part(match=re.compile(r"\.js\.map$"))
@@ -48,6 +48,12 @@ class Reading(unittest.TestCase):
         for wrong in ({}, {"under": "/admin", "match": "x"}):
             with self.assertRaises(TypeError):
                 Part(**wrong)
+        # A start or a pattern that names nothing, as a setting does
+        # that was read from nowhere, would keep the whole of a site.
+        for names_nothing in ({"under": ""}, {"under": " "}, {"match": ""}, {"match": re.compile("")}):
+            with self.assertRaises(ValueError, msg=names_nothing):
+                Part(**names_nothing)
+        self.assertTrue(Part(under="/").covers([read("/about")]))
 
     def test_a_path_a_server_has_decoded_is_not_decoded_again(self):
         # Asked for as /%2561dmin, a server passes on /%61dmin, and finds
