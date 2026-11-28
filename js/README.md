@@ -194,7 +194,7 @@ in any language.
 | `--customer-can` | A route an ordinary signed-in customer is answered at |
 | `--rounds` | How often each path is asked for. 20 unless said |
 | `--timing fail\|warn\|off` | What a difference in time counts as. `warn` where the way to the deployment is uneven |
-| `--ignore` | A header to leave out of what is compared. Repeat it for more |
+| `--ignore` | A header to leave out of what is compared. Repeat it for more. A header that is another with nearly every answer, as the number of a request is, or the time a framework says an answer took, is left out by itself and said to be |
 | `WALL_STAFF`, `WALL_CUSTOMER` | In the environment: what each sends, as one header line. Never written out |
 
 It ends with **1** when something tells a route that is there from the

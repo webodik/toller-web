@@ -245,14 +245,21 @@ export async function check({
       for (const path of order) seen.get(path).push(await ask(path, header));
     }
     const all = [...seen.values()];
-    // A header whose value is another with every answer says nothing
-    // of the path: it is left out, and said to be.
+    // A header whose value is another with nearly every answer says
+    // nothing of the path that so few answers could show: it is left
+    // out, and said to be. Such is a number that is made for each
+    // answer, and such is the time a framework says an answer took,
+    // which now and then is twice the same. Of fewer than four answers
+    // to a path, only every one being another says so.
     const always_new = new Set();
     for (const [name] of all[0][0].headers) {
-      const each_time = (answers) => new Set(answers.map((one) => one.headers.find(([n]) => n === name)?.[1])).size === answers.length;
-      if (!dropped.has(name) && all.every(each_time)) always_new.add(name);
+      const nearly_each_time = (answers) => {
+        const values = new Set(answers.map((one) => one.headers.find(([n]) => n === name)?.[1])).size;
+        return values === answers.length || (answers.length >= 4 && values > answers.length / 2);
+      };
+      if (!dropped.has(name) && all.every(nearly_each_time)) always_new.add(name);
     }
-    if (always_new.size > 0) say("note", `left out of what is compared, since every answer has another: ${[...always_new].join(", ")}`);
+    if (always_new.size > 0) say("note", `left out of what is compared, since nearly every answer has another: ${[...always_new].join(", ")}`);
     // What an answer is compared by: its status, its body and each of
     // its headers, the length it states without the path said back.
     const parts = (answer) => {

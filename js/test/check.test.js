@@ -104,6 +104,27 @@ test("a page for a missing path that names the path asked for does not fail a de
   assert.equal(leaking.ok, false);
 });
 
+test("a header that is nearly another with every answer does not fail a deployment that keeps its routes", async (t) => {
+  // As a framework's own header is that says how long an answer took:
+  // hardly ever twice the same, and now and then it is. Chance is the
+  // same each time here: the names the check makes up, the order it
+  // asks in, and what the header says.
+  let turn = 1;
+  t.mock.method(Math, "random", () => (turn = (turn * 1103515245 + 12345) % 2147483648) / 2147483648);
+  let took = 7919;
+  const kept = walled({ under: "/admin", allow: (request) => request.headers.cookie === "session=of-the-staff", missing: no_page });
+  const timed = (request, response, next) => {
+    took = (took * 48271) % 2147483647;
+    response.setHeader("x-runtime", `0.000${500 + (took % 40)}`);
+    kept(request, response, next);
+  };
+  const here = await site({ before: timed });
+  t.after(here.close);
+  const found = await check({ url: here.url, under: "/admin", has: ROUTES, rounds: 8, timing: "off" });
+  assert.equal(found.ok, true, JSON.stringify(found.lines, null, 1));
+  assert.ok(said(found, "note").includes("left out of what is compared, since nearly every answer has another: x-request-id, x-runtime"), JSON.stringify(said(found, "note")));
+});
+
 test("a deployment whose answers tell, or that keeps its staff out, fails", async (t) => {
   // With no wall: 401 and 403 where a route is, 404 where it is not.
   const open = await site();
