@@ -1,17 +1,21 @@
 {
   "name": "site-paths",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
-  "description": "For a site's own server: checks from outside whether a deployment gives away which routes a private part has, keeps such a part from whoever the site does not let in, and hands chosen paths over to be answered elsewhere.",
+  "description": "Stop a site from telling strangers which private routes exist: a check of a deployment and a wall for its server. No dependencies.",
   "keywords": [
     "security",
     "middleware",
     "access-control",
+    "route-enumeration",
     "enumeration",
     "reconnaissance",
+    "timing-attack",
+    "404",
     "express",
     "hono",
-    "nextjs"
+    "nextjs",
+    "cloudflare-workers"
   ],
   "repository": {
     "type": "git",
@@ -21,9 +25,18 @@
   "homepage": "https://github.com/webodik/toller-web#readme",
   "type": "module",
   "exports": {
-    ".": "./src/handoff.js",
-    "./node": "./src/node.js",
-    "./check": "./src/check.js"
+    ".": {
+      "types": "./src/handoff.d.ts",
+      "default": "./src/handoff.js"
+    },
+    "./node": {
+      "types": "./src/node.d.ts",
+      "default": "./src/node.js"
+    },
+    "./check": {
+      "types": "./src/check.d.ts",
+      "default": "./src/check.js"
+    }
   },
   "bin": {
     "site-paths-check": "bin/check.js"
@@ -36,6 +49,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/handoff.test.js test/node.test.js test/check.test.js"
+    "test": "node --test test/handoff.test.js test/node.test.js test/check.test.js",
+    "types": "npx --yes --package typescript@7.0.2 tsc --project test/types"
   }
 }

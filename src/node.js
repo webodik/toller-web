@@ -54,13 +54,17 @@ function of_the_server(one) {
   };
 }
 
-// The request as the platform's own kind, without its body.
+// The request as the platform's own kind, without its body. Its path is
+// the whole path that was asked for: a framework that mounts a handler
+// on a path, as Express does, gives it only the rest in `url` and keeps
+// the whole in `originalUrl`.
 function asked_of(request) {
   const headers = new Headers();
   for (const [name, value] of Object.entries(request.headers)) {
     if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
   }
-  return new Request(new URL(request.url ?? "/", "http://site.invalid"), { method: request.method ?? "GET", headers });
+  const asked = request.originalUrl ?? request.url ?? "/";
+  return new Request(new URL(asked, "http://site.invalid"), { method: request.method ?? "GET", headers });
 }
 
 // Writes an answer of the platform's kind on the server's response.

@@ -364,6 +364,22 @@ test("a request is at the path that is the whole of it, else at the longest star
   assert.equal(there.came.at(-1).body, "");
 });
 
+test("every spelling in the list every implementation is held to reads as the list says", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const list = JSON.parse(await readFile(new URL("./vectors/plain.json", import.meta.url), "utf8"));
+  for (const group of list.groups) {
+    for (const [spelled, read] of group.cases) assert.equal(plain(spelled), read, `${spelled}: ${group.why}`);
+  }
+});
+
+test("a part named with a letter beyond ASCII is kept, however the letter is written", async () => {
+  const office = wall({ under: "/büro", allow: () => false });
+  for (const path of ["/büro/akten", "/b%C3%BCro/akten", "/B%c3%bcro", "/büro"]) {
+    assert.equal((await office(new Request(`https://www.shop.internal${path}`)))?.status, 404, path);
+  }
+  assert.equal(await office(new Request("https://www.shop.internal/buro/akten")), null);
+});
+
 test("a path with parameters in it is read as the server behind may read it", () => {
   for (const [spelled, read] of [
     ["/admin;v=1/users", "/admin/users"],

@@ -107,3 +107,33 @@ test("a wall on Node's own server decides with the server's request and answers 
   assert.equal(await (await fetch(`${alone}/admin/users`, { headers: { "x-signed-in-as": "staff" } })).text(), "the site");
   assert.equal(await (await fetch(`${alone}/`)).text(), "the site");
 });
+
+test("a wall that is mounted on a path, as Express mounts one, still reads the whole path", async (t) => {
+  // Express gives a handler that is mounted on a path only the rest of
+  // the path in `url`, and keeps the whole of it in `originalUrl`. A
+  // wall that read the rest alone would find no request in its part,
+  // and let every caller through.
+  const mounted = (handler) => (request, response, next) => {
+    if (!request.url.startsWith("/admin")) return next();
+    request.originalUrl = request.url;
+    request.url = request.url.slice("/admin".length) || "/";
+    return handler(request, response, next);
+  };
+  const there = await elsewhere([{ path: "/admin/", match: "prefix", model: false, trail: false, answers: false }]);
+  t.after(there.close);
+  const allow = (request) => request.headers["x-signed-in-as"] === "staff";
+  const handlers = {
+    "a wall": walled({ under: "/admin", allow }),
+    "a hand-off with a wall": handed({ host: there.host, key: "k", walls: [{ under: "/admin", allow }] }),
+  };
+  for (const [which, handler] of Object.entries(handlers)) {
+    const server = createServer((request, response) => mounted(handler)(request, response, () => response.end("the site")));
+    await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
+    t.after(() => new Promise((closed) => server.close(closed)));
+    const url = `http://127.0.0.1:${server.address().port}`;
+    assert.equal((await fetch(`${url}/admin/users`)).status, 404, which);
+    assert.equal((await fetch(`${url}/admin`)).status, 404, which);
+    assert.equal(await (await fetch(`${url}/admin/users`, { headers: { "x-signed-in-as": "staff" } })).text(), "the site", which);
+    assert.equal(await (await fetch(`${url}/about`)).text(), "the site", which);
+  }
+});

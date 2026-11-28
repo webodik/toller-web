@@ -46,17 +46,31 @@ const ADDRESS_HEADER = "x-client-address";
 // one it wants: a file there is answered to that as any file is.
 const OF_A_COPY = ["if-none-match", "if-modified-since", "range", "if-range"];
 
+const UTF8 = new TextEncoder();
+
 // A path as the most forgiving server would read it: escapes decoded, a
 // backslash or a doubled slash as one slash, what follows a semicolon
 // in a part left out, dots resolved, in lower case. Some servers take
 // what follows a semicolon for parameters of the part and find the
 // route without them.
 export function plain(path) {
+  // The path's bytes: an escape is the byte it names, and a letter that
+  // is written out is the bytes it is escaped as, so that a letter
+  // beyond ASCII reads the same either way.
   const bytes = [];
-  for (let at = 0; at < path.length; at += 1) {
-    const escaped = path[at] === "%" && /^[0-9a-f]{2}$/i.test(path.slice(at + 1, at + 3));
-    bytes.push(escaped ? parseInt(path.slice(at + 1, at + 3), 16) : path.charCodeAt(at) & 0xff);
-    if (escaped) at += 2;
+  for (let at = 0; at < path.length; ) {
+    const code = path.codePointAt(at);
+    if (code === 0x25 && /^[0-9a-f]{2}$/i.test(path.slice(at + 1, at + 3))) {
+      bytes.push(parseInt(path.slice(at + 1, at + 3), 16));
+      at += 3;
+    } else if (code < 0x80) {
+      bytes.push(code);
+      at += 1;
+    } else {
+      const letter = String.fromCodePoint(code);
+      bytes.push(...UTF8.encode(letter));
+      at += letter.length;
+    }
   }
   const merged = new TextDecoder()
     .decode(new Uint8Array(bytes))

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { check } from "../src/check.js";
 import { walled } from "../src/node.js";
 
@@ -255,4 +257,46 @@ test("a cache between that gives one caller's answer to the next fails, whoever 
     "after a stranger asked, the staff are answered 404 at /admin/users: something between keeps an answer and gives it to whoever asks next",
     "after a stranger asked, the staff are answered 404 at /admin/export.csv: something between keeps an answer and gives it to whoever asks next",
   ]);
+});
+
+
+// The command, run as a developer runs it: how it ended and what it wrote.
+const COMMAND = fileURLToPath(new URL("../bin/check.js", import.meta.url));
+const run = (...words) =>
+  new Promise((ended) => {
+    execFile(process.execPath, [COMMAND, ...words], (error, stdout, stderr) => ended({ code: error ? error.code : 0, stdout, stderr }));
+  });
+
+test("the command says how it is used, takes a word with its value in one, and says what a failure means", async (t) => {
+  // Asked how it is used, it says so and that is no failure. Not told
+  // what to check, it says the same and ends with 2.
+  const asked = await run("--help");
+  assert.equal(asked.code, 0);
+  assert.match(asked.stdout, /site-paths-check --url/);
+  assert.match(asked.stdout, /--ignore/);
+  const untold = await run("--under", "/admin");
+  assert.equal(untold.code, 2);
+  assert.match(untold.stderr, /site-paths-check --url/);
+
+  // A site that answers a stranger alike in status and body at every
+  // path of the part, and marks the routes it has with a header.
+  const here = await site({
+    answer: (request, response) => {
+      const path = request.url.split("?")[0];
+      if (!path.startsWith("/admin")) return false;
+      if (ROUTES.includes(path)) response.setHeader("x-served-from", "the staff's routes");
+      response.statusCode = 404;
+      response.end("no such page");
+      return true;
+    },
+  });
+  t.after(here.close);
+  const words = [`--url=${here.url}`, "--under=/admin", "--has", "/admin/users", "--rounds=6", "--timing=off"];
+  const told = await run(...words);
+  assert.equal(told.code, 1, told.stdout + told.stderr);
+  assert.match(told.stdout, /FAIL/);
+  assert.match(told.stdout, /can learn which routes the part has without signing in/);
+  // Told to leave that header out, it finds nothing that tells.
+  const left_out = await run(...words, "--ignore", "X-Served-From");
+  assert.equal(left_out.code, 0, left_out.stdout + left_out.stderr);
 });
