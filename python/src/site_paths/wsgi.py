@@ -11,12 +11,13 @@ and headers and nothing the application has worked out yet.
 
 from __future__ import annotations
 
+import itertools
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
-from ._paths import Reading, decoded_once, read
-from ._wall import KEPT_BY_NO_CACHE, NOTHING_THERE_BODY, NOTHING_THERE_HEADERS, NOTHING_THERE_STATUS, Part, check_allow
+from ._paths import Reading, decoded_once
+from ._wall import KEPT_BY_NO_CACHE, NOTHING_THERE_BODY, NOTHING_THERE_HEADERS, NOTHING_THERE_STATUS, Part, check_allow, check_missing, each_once
 
 Environ = dict[str, Any]
 StartResponse = Callable[..., Any]
@@ -28,7 +29,6 @@ _AS_WRITTEN = ("RAW_URI", "REQUEST_URI")
 
 def _readings(environ: Environ) -> list[Reading]:
     """A request's path as it was sent, and as the server passes it on."""
-    found: list[Reading] = []
     written: list[bytes] = []
     for name in _AS_WRITTEN:
         asked = environ.get(name)
@@ -38,18 +38,38 @@ def _readings(environ: Environ) -> list[Reading]:
             if "://" in target:
                 target = "/" + target.split("://", 1)[1].partition("/")[2]
             written.append(target.encode("latin-1", "replace"))
-    found.extend(read(target) for target in written)
     # The server has decoded these once, into bytes kept one to a letter.
     script = environ.get("SCRIPT_NAME", "").encode("latin-1", "replace")
     info = environ.get("PATH_INFO", "").encode("latin-1", "replace")
-    found.append(read(decoded_once(script + info)))
+    spelled = [*written, decoded_once(script + info)]
     # An application that is mounted below another is given the rest of
     # the path, and its owner may name a part from the top of the site
     # or from where the application is mounted: each is a reading.
     if script:
-        found.append(read(decoded_once(info)))
-        found.extend(read(target[len(script) :] or b"/") for target in written if target.startswith(script))
-    return found
+        spelled.append(decoded_once(info))
+        spelled.extend(target[len(script) :] or b"/" for target in written if target.startswith(script))
+    return each_once(spelled)
+
+
+def _close(answer: object) -> None:
+    """Closes an answer that asks to be closed when it has been read."""
+    close = getattr(answer, "close", None)
+    if close is not None:
+        close()
+
+
+class _Begun:
+    """An answer whose first part was read, to see that it began: that part, and then the rest."""
+
+    def __init__(self, first: bytes, rest: Iterator[bytes], answer: Iterable[bytes]) -> None:
+        self._parts = itertools.chain([first], rest)
+        self._answer = answer
+
+    def __iter__(self) -> Iterator[bytes]:
+        return self._parts
+
+    def close(self) -> None:
+        _close(self._answer)
 
 
 class Wall:
@@ -62,12 +82,12 @@ class Wall:
     Anything else and an error mean that the caller is not. It is not
     cut short: give what it asks a time of its own to answer in.
 
-    ``missing`` is what the site answers for a path it does not have. A
-    path that the site does not have, such as ``"/nothing-here"``, has
-    the application itself answer for that path. A WSGI application
-    answers in the site's place. Left out, a bare 404 is answered, which
-    may differ from the site's own and so show that something is kept
-    here, though not what.
+    ``missing`` is a WSGI application that answers a caller who is kept
+    out, in place of the wall's own bare 404: the site's page for a path
+    it does not have. A response or an HTTP exception of Werkzeug's is
+    one. It is given the request's environment as it came, and is not
+    the site: nothing that is kept out is passed on to the site. Where
+    it fails or starts no answer, the bare 404 is answered.
 
     Whatever answers, the answer says that no cache may keep it.
     """
@@ -79,9 +99,10 @@ class Wall:
         under: str | None = None,
         match: str | re.Pattern[str] | None = None,
         allow: Callable[[Environ], object],
-        missing: str | App | None = None,
+        missing: App | None = None,
     ) -> None:
         check_allow(allow)
+        check_missing(missing)
         self._app = app
         self._part = Part(under, match)
         self._allow = allow
@@ -100,29 +121,30 @@ class Wall:
 
     def _refuse(self, environ: Environ, start_response: StartResponse) -> Iterable[bytes]:
         """Answers a caller who is kept out, whatever goes wrong in it."""
-        started = False
-
-        def starting(status: str, said: list[tuple[str, str]], *more: Any) -> Any:
-            # Whoever made the answer, no cache between may keep it.
-            nonlocal started
-            started = True
-            kept = [(name, value) for name, value in said if name.lower() != "cache-control"]
-            return start_response(status, [*kept, KEPT_BY_NO_CACHE], *more)
-
-        if isinstance(self._missing, str):
-            # The application answers as for a path it does not have.
-            elsewhere = dict(environ)
-            elsewhere.update(PATH_INFO=self._missing, QUERY_STRING="")
-            for name in _AS_WRITTEN:
-                if name in elsewhere:
-                    elsewhere[name] = self._missing
-            return self._app(elsewhere, starting)
         if self._missing is not None:
+            started = False
+
+            def starting(status: str, said: list[tuple[str, str]], *more: Any) -> Any:
+                # Whoever made the answer, no cache between may keep it.
+                nonlocal started
+                started = True
+                kept = [(name, value) for name, value in said if name.lower() != "cache-control"]
+                return start_response(status, [*kept, KEPT_BY_NO_CACHE], *more)
+
+            answer: Iterable[bytes] = ()
             try:
-                return self._missing(environ, starting)
+                answer = self._missing(environ, starting)
+                # An application may start its answer only as the first
+                # part of it is asked for, so that part is asked for.
+                rest = iter(answer)
+                first = next(rest, b"")
             except Exception:
                 if started:
                     raise
+            else:
+                if started:
+                    return _Begun(first, rest, answer)
+            _close(answer)
         headers = [*NOTHING_THERE_HEADERS, ("content-length", str(len(NOTHING_THERE_BODY)))]
         start_response(f"{NOTHING_THERE_STATUS} Not Found", headers)
         return [b"" if environ.get("REQUEST_METHOD") == "HEAD" else NOTHING_THERE_BODY]

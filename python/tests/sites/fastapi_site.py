@@ -14,7 +14,7 @@ not what the site publishes of itself.
 import os
 
 from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from site_paths.asgi import Wall
 
@@ -56,5 +56,7 @@ app.include_router(staff_only)
 app.mount("/office", office)
 
 if os.environ.get("WALL") != "off":
-    app.add_middleware(Wall, under="/admin", allow=is_staff, missing="/nothing-here")
-    office.add_middleware(Wall, under="/staff", allow=is_staff, missing="/nothing-here")
+    # What FastAPI itself answers for a path it does not have.
+    nothing_here = JSONResponse({"detail": "Not Found"}, status_code=404)
+    app.add_middleware(Wall, under="/admin", allow=is_staff, missing=nothing_here)
+    office.add_middleware(Wall, under="/staff", allow=is_staff, missing=nothing_here)

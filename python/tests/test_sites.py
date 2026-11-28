@@ -1,8 +1,15 @@
-"""Each small site behind a real server, asked by the one check there is and by hand.
+"""Each small site behind a real server, asked by hand and by the one check there is.
 
 The check is the command of the package `site-paths` at npm, which asks
-a site written in anything. `SITE_PATHS_CHECK` names another way to run
-it, such as a checkout of it.
+a site written in anything. It is run only where `SITE_PATHS_CHECK`
+names it, with its version, so that the tests fetch and run nothing by
+themselves:
+
+    SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.3 site-paths-check" python -m unittest discover -s tests -t .
+
+Where it is not named, the tests that need it are skipped, except
+where the tests run for everybody (`CI` is set): there it has to be
+named.
 """
 
 import http.client
@@ -18,7 +25,7 @@ import unittest
 from .sites import who
 
 HERE = pathlib.Path(__file__).parent.parent
-CHECK = shlex.split(os.environ.get("SITE_PATHS_CHECK", "npx --yes --package site-paths site-paths-check"))
+CHECK = shlex.split(os.environ.get("SITE_PATHS_CHECK", ""))
 UVICORN = [sys.executable, "-m", "uvicorn", "--log-level", "warning", "--port"]
 GUNICORN = [sys.executable, "-m", "gunicorn", "--log-level", "warning", "--bind"]
 SERVERS = {
@@ -77,11 +84,22 @@ class Site:
 
 
 class Sites(unittest.TestCase):
+    def check_is_named(self):
+        if not CHECK:
+            if os.environ.get("CI"):
+                self.fail("SITE_PATHS_CHECK names no command of the check")
+            self.skipTest("SITE_PATHS_CHECK names no command of the check")
+
     def test_behind_the_wall_the_check_finds_nothing_that_tells_on_any_of_the_sites(self):
+        self.check_is_named()
         for name, command in SERVERS.items():
             with self.subTest(name), Site(command, "on") as site:
                 code, said = site.checked()
                 self.assertEqual(code, 0, f"{name}\n{said}")
+
+    def test_behind_the_wall_whoever_is_kept_out_is_answered_alike_on_every_site(self):
+        for name, command in SERVERS.items():
+            with self.subTest(name), Site(command, "on") as site:
                 # A route that is there, a name that is not, and dots where
                 # a route has a parameter are all answered alike.
                 # And no cache between may keep what a caller who is kept out got.
@@ -90,11 +108,18 @@ class Sites(unittest.TestCase):
                 for path in ["/admin/users", "/admin/x/users", *DOTS]:
                     self.assertEqual(site.asked(path), missing, f"{name}: {path}")
                 self.assertEqual(site.asked("/admin/users", who.CUSTOMER), missing, name)
+                # It is the page the site itself answers with for a path
+                # it does not have.
+                self.assertEqual(site.asked("/qzvkp")[:2], missing[:2], name)
                 # The staff go on to the routes, and the rest of the site is as it was.
                 self.assertEqual(site.asked("/admin/users", who.STAFF)[:2], (200, b"rows"), name)
                 self.assertEqual(site.asked("/admin/x/users", who.STAFF)[:2], (200, b"rows"), name)
                 self.assertEqual(site.asked("/")[0], 200, name)
                 if name.startswith("Django"):
+                    # The site's page for a missing path says of caches
+                    # what the wall says, so nothing in the answer
+                    # tells that a part is kept.
+                    self.assertEqual(site.asked("/qzvkp"), missing, name)
                     # A route that ends with a slash, asked for without
                     # one, is not sent on to it: Django's middleware that
                     # would do so comes after the wall. A page outside
@@ -118,6 +143,7 @@ class Sites(unittest.TestCase):
                     self.assertEqual(site.asked("/office/staff/users", who.STAFF)[:2], (200, b"rows"), name)
 
     def test_with_no_wall_the_check_fails_on_every_site(self):
+        self.check_is_named()
         for name, command in SERVERS.items():
             with self.subTest(name), Site(command, "off") as site:
                 code, said = site.checked()

@@ -42,8 +42,8 @@ from django.middleware.locale import LocaleMiddleware
 from django.utils.decorators import sync_and_async_middleware
 from django.utils.module_loading import import_string
 
-from ._paths import Reading, decoded_once, read
-from ._wall import KEPT_BY_NO_CACHE, PATIENCE, Part, check_allow
+from ._paths import Reading, decoded_once
+from ._wall import KEPT_BY_NO_CACHE, PATIENCE, Part, check_allow, check_missing, each_once
 
 #: Where a server keeps the address it was asked for, as it was written.
 _AS_WRITTEN = ("RAW_URI", "REQUEST_URI")
@@ -51,18 +51,18 @@ _AS_WRITTEN = ("RAW_URI", "REQUEST_URI")
 
 def _readings(request: Any) -> list[Reading]:
     """A request's path as it was sent, and as Django passes it on."""
-    found = [read(decoded_once(request.path)), read(decoded_once(request.path_info))]
+    spelled = [decoded_once(request.path), decoded_once(request.path_info)]
     scope = getattr(request, "scope", None)
     if scope and scope.get("raw_path"):
-        found.append(read(scope["raw_path"].split(b"?", 1)[0]))
+        spelled.append(scope["raw_path"].split(b"?", 1)[0])
     for name in _AS_WRITTEN:
         asked = request.META.get(name)
         if asked:
             target = asked.split("?", 1)[0]
             if "://" in target:
                 target = "/" + target.split("://", 1)[1].partition("/")[2]
-            found.append(read(target.encode("latin-1", "replace")))
-    return found
+            spelled.append(target.encode("latin-1", "replace"))
+    return each_once(spelled)
 
 
 def _check_order(this: object) -> None:
@@ -117,6 +117,7 @@ def wall(
     Whatever answers, the answer says that no cache may keep it.
     """
     check_allow(allow)
+    check_missing(missing)
     part = Part(under, match)
 
     def refuse(request: Any) -> Any:

@@ -12,3 +12,8 @@ urlpatterns = [
     path("about/", site.page),
     path("admin/<str:tenant>/users", site.staff),
 ]
+
+# The site's own page for a path it does not have, which a wall answers
+# with as well.
+handler404 = site.nothing_here
+

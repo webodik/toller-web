@@ -53,3 +53,19 @@ def check_allow(allow: object) -> None:
     """A wall needs the site's own decision of who is let in."""
     if not callable(allow):
         raise TypeError("a wall needs the site's own decision of who is let in")
+
+
+def check_missing(missing: object) -> None:
+    """What answers a caller who is kept out is the owner's to call, and no path of the site's.
+
+    A wall passes nothing that is kept out on to the site. A site that
+    is asked for another path in its place may find the route by what
+    it kept of the first.
+    """
+    if missing is not None and not callable(missing):
+        raise TypeError("what answers a caller who is kept out is called, and is no path: a wall passes nothing that is kept out on to the site")
+
+
+def each_once(spelled: Iterable[bytes]) -> list[Reading]:
+    """Reads each spelling of a request's path once. Mostly they are one."""
+    return [read(one) for one in dict.fromkeys(spelled)]

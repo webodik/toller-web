@@ -21,8 +21,8 @@ import re
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
-from ._paths import Reading, decoded_once, read
-from ._wall import KEPT_BY_NO_CACHE, NOTHING_THERE_BODY, NOTHING_THERE_HEADERS, NOTHING_THERE_STATUS, PATIENCE, Part, check_allow
+from ._paths import Reading, decoded_once
+from ._wall import KEPT_BY_NO_CACHE, NOTHING_THERE_BODY, NOTHING_THERE_HEADERS, NOTHING_THERE_STATUS, PATIENCE, Part, check_allow, check_missing, each_once
 
 Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
@@ -32,12 +32,10 @@ App = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 def _readings(scope: Scope) -> list[Reading]:
     """A request's path as it was sent, and as the server passes it on."""
-    found = []
     raw = (scope.get("raw_path") or b"").split(b"?", 1)[0]
-    if raw:
-        found.append(read(raw))
     path = scope.get("path") or "/"
-    found.append(read(decoded_once(path)))
+    spelled = [raw] if raw else []
+    spelled.append(decoded_once(path))
     # An application that is mounted below another is given the rest of
     # the path with the start of it beside, or the whole path with that
     # start beside: which, depends on the server and its age. And its
@@ -45,12 +43,12 @@ def _readings(scope: Scope) -> list[Reading]:
     # application is mounted. Each is a reading.
     root = scope.get("root_path") or ""
     if root:
-        found.append(read(decoded_once(root + path)))
+        spelled.append(decoded_once(root + path))
         if path.startswith(root):
-            found.append(read(decoded_once(path[len(root) :] or "/")))
+            spelled.append(decoded_once(path[len(root) :] or "/"))
         if raw.startswith(root.encode()):
-            found.append(read(raw[len(root.encode()) :] or b"/"))
-    return found
+            spelled.append(raw[len(root.encode()) :] or b"/")
+    return each_once(spelled)
 
 
 class Wall:
@@ -66,12 +64,12 @@ class Wall:
     other request up while it runs: have it read only what the
     connection carries already, and await whatever asks elsewhere.
 
-    ``missing`` is what the site answers for a path it does not have. A
-    path that the site does not have, such as ``"/nothing-here"``, has
-    the application itself answer for that path. An ASGI application
-    answers in the site's place. Left out, a bare 404 is answered, which
-    may differ from the site's own and so show that something is kept
-    here, though not what.
+    ``missing`` is an ASGI application that answers a caller who is kept
+    out, in place of the wall's own bare 404: the site's page for a path
+    it does not have. A response of Starlette's is one. It is given the
+    connection as it came, and is not the site: nothing that is kept out
+    is passed on to the site. Where it fails or sends nothing, the bare
+    404 is answered.
 
     Whatever answers, the answer says that no cache may keep it. A
     websocket in the part is closed before it is accepted.
@@ -84,10 +82,11 @@ class Wall:
         under: str | None = None,
         match: str | re.Pattern[str] | None = None,
         allow: Callable[[Scope], object],
-        missing: str | App | None = None,
+        missing: App | None = None,
         patience: float = PATIENCE,
     ) -> None:
         check_allow(allow)
+        check_missing(missing)
         self._app = app
         self._part = Part(under, match)
         self._allow = allow
@@ -117,29 +116,26 @@ class Wall:
             # upgrade. The site's answer for a missing path is a page,
             # and the site is asked to open nothing for this caller.
             return await send({"type": "websocket.close", "code": 1000})
-        started = False
-
-        async def sending(message: MutableMapping[str, Any]) -> None:
-            # Whoever made the answer, no cache between may keep it.
-            nonlocal started
-            started = True
-            if message["type"] == "http.response.start":
-                said = [(name, value) for name, value in message.get("headers", []) if name.lower() != b"cache-control"]
-                said.append((KEPT_BY_NO_CACHE[0].encode(), KEPT_BY_NO_CACHE[1].encode()))
-                message = {**message, "headers": said}
-            await send(message)
-
-        if isinstance(self._missing, str):
-            # The application answers as for a path it does not have.
-            elsewhere = dict(scope)
-            elsewhere.update(path=self._missing, raw_path=self._missing.encode(), query_string=b"")
-            return await self._app(elsewhere, receive, sending)
         if self._missing is not None:
+            started = False
+
+            async def sending(message: MutableMapping[str, Any]) -> None:
+                # Whoever made the answer, no cache between may keep it.
+                nonlocal started
+                started = True
+                if message["type"] == "http.response.start":
+                    said = [(name, value) for name, value in message.get("headers", []) if name.lower() != b"cache-control"]
+                    said.append((KEPT_BY_NO_CACHE[0].encode(), KEPT_BY_NO_CACHE[1].encode()))
+                    message = {**message, "headers": said}
+                await send(message)
+
             try:
-                return await self._missing(scope, receive, sending)
+                await self._missing(scope, receive, sending)
             except Exception:
                 if started:
                     raise
+            if started:
+                return
         headers = [(name.encode(), value.encode()) for name, value in NOTHING_THERE_HEADERS]
         headers.append((b"content-length", str(len(NOTHING_THERE_BODY)).encode()))
         await send({"type": "http.response.start", "status": NOTHING_THERE_STATUS, "headers": headers})

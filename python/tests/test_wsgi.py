@@ -11,10 +11,9 @@ from . import VECTORS
 
 
 def site(environ, start_response):
-    """A small site: it says which path it was asked for, and has no page at /nothing-here."""
-    missing = environ["PATH_INFO"] == "/nothing-here"
-    start_response("404 Not Found" if missing else "200 OK", [("x-powered-by", "the site")])
-    return [b"no such page" if missing else b"site " + environ["PATH_INFO"].encode("latin-1")]
+    """A small site: it says which path it was asked for."""
+    start_response("200 OK", [])
+    return [b"site " + environ["PATH_INFO"].encode("latin-1")]
 
 
 def asked(app, raw, *, method="GET", written=True, **more):
@@ -62,24 +61,67 @@ class Wsgi(unittest.TestCase):
         with self.assertRaises(TypeError):
             Wall(site, under="/admin", allow=None)
 
-    def test_the_sites_own_answer_for_a_missing_path_is_given_where_one_is_named(self):
-        kept = Wall(site, under="/admin", allow=nobody, missing="/nothing-here")
-        there, not_there = asked(kept, "/admin/users"), asked(kept, "/admin/qzvkp")
-        self.assertEqual(there, (404, {"x-powered-by": "the site", "cache-control": "private, no-store"}, b"no such page"))
-        self.assertEqual(there, not_there)
+    def test_a_caller_who_is_kept_out_is_answered_by_the_sites_own_application_and_the_site_is_not_asked(self):
+        reached = []
 
-        # Whatever the site's answer says of a cache, no cache between
-        # may keep what a caller who was kept out got.
+        def counting(environ, start_response):
+            reached.append(environ["PATH_INFO"])
+            return site(environ, start_response)
+
         def own(environ, start_response):
-            start_response("404 Not Found", [("x-made-by", "the owner"), ("Cache-Control", "public, max-age=60")])
+            start_response("404 Not Found", [("x-made-by", "the owner")])
             return [b"nothing here"]
+
+        kept = Wall(counting, under="/admin", allow=nobody, missing=own)
+        there, not_there = asked(kept, "/admin/users"), asked(kept, "/admin/qzvkp")
+        self.assertEqual(there, (404, {"x-made-by": "the owner", "cache-control": "private, no-store"}, b"nothing here"))
+        self.assertEqual(there, not_there)
+        self.assertEqual(reached, [])
+        # What answers is an application, and no path of the site's:
+        # nothing that is kept out is passed on to the site.
+        with self.assertRaises(TypeError):
+            Wall(site, under="/admin", allow=nobody, missing="/nothing-here")
+
+    def test_what_a_caller_who_is_kept_out_gets_is_a_404_that_no_cache_may_keep_however_it_is_made(self):
+        def says_otherwise(environ, start_response):
+            start_response("404 Not Found", [("Cache-Control", "public, max-age=60")])
+            return [b"nothing here"]
+
+        def begun_as_it_is_read(environ, start_response):
+            # An application may start its answer only as the first of it is asked for.
+            start_response("404 Not Found", [("Cache-Control", "public, max-age=60")])
+            yield b"nothing "
+            yield b"here"
+
+        def nothing_at_all(environ, start_response):
+            return []
 
         def failing(environ, start_response):
             raise RuntimeError("the page could not be made")
 
-        status, headers, body = asked(Wall(site, under="/admin", allow=nobody, missing=own), "/admin/users")
-        self.assertEqual((body, headers), (b"nothing here", {"x-made-by": "the owner", "cache-control": "private, no-store"}))
-        self.assertEqual(asked(Wall(site, under="/admin", allow=nobody, missing=failing), "/admin/users")[2], b"Not Found\n")
+        def failing_as_it_is_read(environ, start_response):
+            raise RuntimeError("the page could not be made")
+            yield b""
+
+        for missing in (None, says_otherwise, begun_as_it_is_read, nothing_at_all, failing, failing_as_it_is_read):
+            with self.subTest(missing):
+                status, headers, body = asked(Wall(site, under="/admin", allow=nobody, missing=missing), "/admin/users")
+                self.assertEqual((status, headers["cache-control"], bool(body)), (404, "private, no-store", True))
+        # An answer that is closed when it has been read is closed still.
+        closed = []
+
+        class Closing(list):
+            def close(self):
+                closed.append(True)
+
+        def closing(environ, start_response):
+            start_response("404 Not Found", [])
+            return Closing([b"nothing here"])
+
+        answer = Wall(site, under="/admin", allow=nobody, missing=closing)({"REQUEST_METHOD": "GET", "PATH_INFO": "/admin/users"}, lambda *said: None)
+        self.assertEqual(b"".join(answer), b"nothing here")
+        answer.close()
+        self.assertEqual(closed, [True])
 
     def test_a_path_is_read_as_written_and_as_the_server_passes_it_on(self):
         kept = Wall(site, under="/admin", allow=nobody)

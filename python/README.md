@@ -48,15 +48,14 @@ app.add_middleware(
     Wall,
     under="/admin",
     allow=lambda scope: scope["session"].get("role") == "staff",
-    missing="/nothing-here",
 )
 app.add_middleware(SessionMiddleware, secret_key=...)
 ```
 
-`allow` is your own decision about who is let in. `missing` is a path
-your site does not have: whoever is not let in gets your site's own
-answer for it, for every path under `/admin`, so a route that is there
-and one that is not look the same. Staff go on to your routes as before.
+`allow` is your own decision about who is let in. Whoever is not gets
+the same plain `404` for every path under `/admin`, so a route that is
+there and one that is not look the same, and the request never reaches
+your routes. Staff go on to your routes as before.
 
 FastAPI also lists every route in `/openapi.json` to whoever asks. Leave
 the part's routes out of it, with
@@ -96,24 +95,35 @@ See [Quick start](#quick-start).
 - **An application mounted below another** keeps its part whether
   `under` names it from the top of the site or from where the
   application is mounted.
+- **To answer with FastAPI's own page for a missing path,** give it as
+  `missing`. A response is an ASGI application:
+
+  ```python
+  missing=JSONResponse({"detail": "Not Found"}, status_code=404)
+  ```
 
 ### Flask
 
 ```python
 from site_paths.wsgi import Wall
+from werkzeug.exceptions import NotFound
 
 def is_staff(environ):
     with app.app_context():
         session = app.session_interface.open_session(app, app.request_class(environ))
         return session is not None and session.get("role") == "staff"
 
-app.wsgi_app = Wall(app.wsgi_app, under="/admin", allow=is_staff, missing="/nothing-here")
+app.wsgi_app = Wall(app.wsgi_app, under="/admin", allow=is_staff, missing=NotFound())
 ```
 
 The wall stands before the application, and so before Flask has opened
 the session: `allow` is given the request's environment, and opens the
 session itself as above. A session that is kept on the server needs the
 application's context to open, which is what the `with` is for.
+
+`NotFound()`, from `werkzeug.exceptions`, is the page Flask itself
+answers with for a path it does not have, and a WSGI application. Left
+out, the wall answers a plain `404`.
 
 ### Django
 
@@ -158,7 +168,7 @@ MIDDLEWARE = [
 | `under` | The start of the part, as a visitor asks for it: the path itself and everything below it |
 | `match` | In place of `under`: a pattern for the paths to keep, such as `r"\.js\.map$"` |
 | `allow` | Your decision. Only `True` lets a caller in: anything else, or an error, keeps the caller out. So does a decision that is awaited and does not come in three seconds |
-| `missing` | What your site answers for a path it does not have. For ASGI and WSGI: a path the site does not have, or an application that answers in its place; left out, a bare `404`. For Django: a function that returns the answer; left out, Django's own page for a missing path |
+| `missing` | What answers a caller who is kept out, in place of the plain `404`: your site's page for a path it does not have. For ASGI and WSGI an application, which a response of Starlette's or Werkzeug's is. It is given the request as it came, and is not your site: nothing that is kept out is passed on to it. Where it fails or sends nothing, the plain `404` is answered. For Django: a function that returns the answer; left out, Django's own page for a missing path |
 
 ### What to know
 
@@ -172,7 +182,14 @@ MIDDLEWARE = [
 - **No cache may keep what a caller who is kept out is answered.** The
   wall says `cache-control: private, no-store` on it, whatever made the
   answer. What your staff are answered is yours to mark the same: a
-  cache in between that keeps it gives it to whoever asks next.
+  cache in between that keeps it gives it to whoever asks next, and
+  never asks the wall.
+- **A wall hides which routes its part has, and not that a part is
+  kept.** Your site's own `404` may say otherwise of caches than the
+  wall's answer does, which tells the two apart; the check notes that
+  with a warning and does not fail for it. If it matters to you, have
+  your site's page for a missing path say `cache-control: private,
+  no-store` as well, and give that page as `missing`.
 - **A decision that is not awaited is not cut short:** on WSGI, and a
   plain function on ASGI. Give what it asks a time of its own to
   answer in.
@@ -196,6 +213,19 @@ check fails, with it the check passes. Django with its own
 application mounted below it, and with nothing of the part in what it
 publishes. No cache or CDN was put in front. It reads a path by the same two
 lists that the JavaScript package beside it is held to.
+
+## Changes
+
+**0.2.0.** `missing` is an application, and no longer a path. In 0.1.0
+a path given as `missing` had the site itself asked for that path. A
+wall that stood behind a router's lookup, as the middleware of a single
+Starlette route does, then had the route answer whoever was kept out.
+Where this README puts a wall that did not happen, but a wall now
+passes nothing that is kept out on to the site, wherever it stands. A
+path given as `missing` is refused when the wall is made: give the
+response your site answers a missing path with in its place. An
+application given as `missing` that fails or sends nothing is answered
+for with the plain `404`.
 
 ## License
 

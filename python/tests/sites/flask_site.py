@@ -6,6 +6,7 @@
 import os
 
 from flask import Flask, request
+from werkzeug.exceptions import NotFound
 
 from site_paths.wsgi import Wall
 
@@ -41,5 +42,6 @@ if os.environ.get("WALL") != "off":
         app.wsgi_app,
         under="/admin",
         allow=lambda environ: who.of(environ.get("HTTP_COOKIE")) == "staff",
-        missing="/nothing-here",
+        # What Flask itself answers for a path it does not have.
+        missing=NotFound(),
     )
