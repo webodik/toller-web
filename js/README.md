@@ -202,6 +202,9 @@ names beside it:
 
 - the status, the headers or the body of an answer, or how often each
   answer comes, to `GET` and, a few times, to `HEAD` and `OPTIONS`;
+- the same when each path is asked for with its last slash the other
+  way: a framework that sends `/admin/reports` on to `/admin/reports/`
+  where that is a route has said that it is one;
 - how long an answer takes, when the difference is more than a fifth of
   a millisecond and more than chance gives;
 - the staff being kept out, or a route being served to whoever asks;
@@ -213,8 +216,9 @@ names beside it:
 It **warns**, without failing, when a caller can tell that something is
 kept there at all, when an answer says a cache may keep it, and when
 something your site gives to anybody names a kept route: the page at
-`/`, a script it loads, a script's source map, `/robots.txt` or
-`/sitemap.xml`.
+`/`, a script it loads, a script's source map, `/robots.txt`,
+`/sitemap.xml`, or the list of an interface's routes that a framework
+publishes (`/openapi.json`, `/swagger.json`, `/v3/api-docs`).
 
 It ends with **0** when nothing tells, and with **2** when it was not
 told what to check. A pass says that nothing told in what it asked: a

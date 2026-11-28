@@ -13,6 +13,11 @@ requires-python = ">=3.11"
 dependencies = []
 keywords = ["security", "middleware", "access-control", "route-enumeration", "asgi", "wsgi", "django", "fastapi", "flask", "starlette"]
 classifiers = [
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Framework :: Django",
     "Framework :: FastAPI",
     "Framework :: Flask",
@@ -23,7 +28,13 @@ classifiers = [
 
 [project.urls]
 Repository = "https://github.com/webodik/toller-web"
+Issues = "https://github.com/webodik/toller-web/issues"
 Why = "https://github.com/webodik/toller-web/blob/main/docs/why.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/site_paths"]
+
+# The lists the tests read are at the top of the repository. A source
+# archive carries them, so that its tests run where nothing else is.
+[tool.hatch.build.targets.sdist.force-include]
+"../vectors" = "vectors"

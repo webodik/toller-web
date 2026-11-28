@@ -59,6 +59,11 @@ your site does not have: whoever is not let in gets your site's own
 answer for it, for every path under `/admin`, so a route that is there
 and one that is not look the same. Staff go on to your routes as before.
 
+FastAPI also lists every route in `/openapi.json` to whoever asks. Leave
+the part's routes out of it, with
+`APIRouter(prefix="/admin", include_in_schema=False)`: a wall keeps what
+is asked for, and not what the site publishes of itself.
+
 **3. Run the check again, and keep it where your tests run.** It fails
 when a later change lets an answer tell again.
 
@@ -71,10 +76,27 @@ apart by how long it took.
 
 ### FastAPI and Starlette
 
-See [Quick start](#quick-start). The middleware that is added last runs
-first, so add the wall before the middleware that says who is signed
-in: the session's, or `AuthenticationMiddleware`. `allow` is given the
-connection's scope, and may be a coroutine.
+See [Quick start](#quick-start).
+
+- **Add the wall before the middleware that says who is signed in:**
+  the session's, or `AuthenticationMiddleware`. The middleware that is
+  added last runs first.
+- **Leave the part's routes out of what FastAPI publishes.** FastAPI
+  lists every route in `/openapi.json`, and shows them at `/docs`, to
+  whoever asks. A wall keeps what is asked for, and not what the site
+  says of itself:
+
+  ```python
+  staff = APIRouter(prefix="/admin", include_in_schema=False)
+  ```
+
+- **`allow` is given the connection's scope.** A coroutine is awaited,
+  and a caller whose answer does not come in three seconds is kept out.
+  A plain function is called at once and is not cut short: have it read
+  only what the connection carries already, such as the session.
+- **An application mounted below another** keeps its part whether
+  `under` names it from the top of the site or from where the
+  application is mounted.
 
 ### Flask
 
@@ -82,15 +104,17 @@ connection's scope, and may be a coroutine.
 from site_paths.wsgi import Wall
 
 def is_staff(environ):
-    session = app.session_interface.open_session(app, app.request_class(environ))
-    return session is not None and session.get("role") == "staff"
+    with app.app_context():
+        session = app.session_interface.open_session(app, app.request_class(environ))
+        return session is not None and session.get("role") == "staff"
 
 app.wsgi_app = Wall(app.wsgi_app, under="/admin", allow=is_staff, missing="/nothing-here")
 ```
 
 The wall stands before the application, and so before Flask has opened
 the session: `allow` is given the request's environment, and opens the
-session itself as above.
+session itself as above. A session that is kept on the server needs the
+application's context to open, which is what the `with` is for.
 
 ### Django
 
@@ -104,25 +128,37 @@ staff = wall(under="/admin", allow=lambda request: request.user.is_staff)
 ```python
 # settings.py
 MIDDLEWARE = [
-    ...,
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "project.walls.staff",
+    "django.middleware.common.CommonMiddleware",
     ...,
 ]
 ```
 
-Put it after the middleware that says who is signed in. Django looks a
-route up after its middleware has run. Whoever is not let in gets the
-site's own page for a missing path, as Django makes it. Where Django
-runs on ASGI, a decision that is not a coroutine is made in a thread.
+- **After the middleware that says who is signed in, and before
+  `CommonMiddleware` and `LocaleMiddleware`.** Those two look at an
+  answer that nothing is there and redirect where the path with a
+  slash, or with a language before it, is a route. Above the wall they
+  would redirect `/admin/reports` when `/admin/reports/` is a route,
+  and not a name that is no route, which tells the two apart. A wall
+  that finds either above itself does not start, and says why.
+- **Whoever is not let in gets the site's own page for a missing
+  path,** as Django makes it.
+- **Where routes carry a language before them** (`i18n_patterns`), the
+  part is under each language: keep it with a pattern, such as
+  `match=r"^/(en|de)/admin(/|$)"`.
+- **Where Django runs on ASGI,** a decision that is not a coroutine is
+  made in a thread.
 
 ### Options
 
 | Option | |
 | --- | --- |
-| `under` | The start of the part: the path itself and everything below it |
+| `under` | The start of the part, as a visitor asks for it: the path itself and everything below it |
 | `match` | In place of `under`: a pattern for the paths to keep, such as `r"\.js\.map$"` |
-| `allow` | Your decision. Only `True` lets a caller in: anything else, or an error, keeps the caller out. On ASGI, and on Django where it runs on ASGI, so does no answer in three seconds |
+| `allow` | Your decision. Only `True` lets a caller in: anything else, or an error, keeps the caller out. So does a decision that is awaited and does not come in three seconds |
 | `missing` | What your site answers for a path it does not have. For ASGI and WSGI: a path the site does not have, or an application that answers in its place; left out, a bare `404`. For Django: a function that returns the answer; left out, Django's own page for a missing path |
 
 ### What to know
@@ -134,12 +170,15 @@ runs on ASGI, a decision that is not a coroutine is made in a thread.
   too,** such as `/admin/../reports`: these frameworks find a route by
   the path as it is written. So is a path of more than 64 segments,
   wherever it leads.
-- **Keep answers out of caches.** The bare `404` says `cache-control:
-  private, no-store`. Your own page for a missing path should say so
-  too, and so should what your staff are answered: a cache in between
-  that keeps either gives it to whoever asks next.
-- **On WSGI the decision is not cut short.** Give what `allow` asks a
-  time of its own to answer in.
+- **No cache may keep what a caller who is kept out is answered.** The
+  wall says `cache-control: private, no-store` on it, whatever made the
+  answer. What your staff are answered is yours to mark the same: a
+  cache in between that keeps it gives it to whoever asks next.
+- **A decision that is not awaited is not cut short:** on WSGI, and a
+  plain function on ASGI. Give what it asks a time of its own to
+  answer in.
+- **A websocket in the part is closed before it is accepted,** for
+  whoever is not let in.
 - **A wall does not hide what your site sends every browser.** A script
   that names a route has given it away. The check looks for that.
 - **It does not stand before** anything your platform serves without
@@ -153,7 +192,10 @@ runs on ASGI, a decision that is not a coroutine is made in a thread.
 Python 3.11 to 3.15, on every change. FastAPI on uvicorn, Flask on
 gunicorn, and Django on gunicorn and on uvicorn, each asked by the
 check as a stranger, a customer and the staff: without the wall the
-check fails, with it the check passes. It reads a path by the same two
+check fails, with it the check passes. Django with its own
+`CommonMiddleware` and routes that end with a slash; FastAPI with an
+application mounted below it, and with nothing of the part in what it
+publishes. No cache or CDN was put in front. It reads a path by the same two
 lists that the JavaScript package beside it is held to.
 
 ## License

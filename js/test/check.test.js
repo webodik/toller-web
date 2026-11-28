@@ -25,6 +25,8 @@ async function site({ before = (_request, _response, next) => next(), answer = (
       const path = request.url.split("?")[0];
       if (path === "/") return response.end('<html><script src="/app.js"></script></html>');
       if (path === "/app.js") return response.end('const users = "/admin/users";');
+      // What a framework publishes of an interface, to whoever asks.
+      if (path === "/openapi.json") return response.end(JSON.stringify({ paths: { "/account": {}, "/admin/export.csv": {} } }));
       if (path === "/account" && who) return response.end("your account");
       if (ROUTES.includes(path)) {
         response.statusCode = who === "session=of-the-staff" ? 200 : who ? 403 : 401;
@@ -65,8 +67,13 @@ test("a deployment that keeps its staff's routes passes, and is told what its ow
   // A header that is another with every answer is left out and said to be.
   assert.ok(said(found, "note").some((line) => line.includes("x-request-id")));
   // The wall answers as the site does for any path it does not have, so
-  // nothing shows that a part is kept. What does show is the script.
-  assert.deepEqual(said(found, "warn"), ["/app.js is sent to every browser and names /admin/users"]);
+  // nothing shows that a part is kept. What does show is the script,
+  // and what the site publishes of its interface.
+  assert.deepEqual(said(found, "warn"), [
+    "/app.js is sent to every browser and names /admin/users",
+    "/openapi.json is given to whoever asks and names /admin/export.csv",
+  ]);
+  assert.ok(passed.includes("to a stranger the answers are alike with the last slash the other way as well"));
   // Nothing of what the staff or a customer sends is written out.
   assert.ok(!JSON.stringify(found).includes("of-the-staff") && !JSON.stringify(found).includes("of-a-customer"));
 });
@@ -177,6 +184,38 @@ test("answers that are alike in every byte and not in time fail, unless time is 
   const untimed = await check({ url: slow.url, under: "/admin", has: ROUTES, rounds: 4, timing: "off" });
   assert.equal(untimed.ok, true);
   await assert.rejects(check({ url: slow.url, under: "/admin", has: ["/elsewhere"] }), TypeError);
+});
+
+test("a route that is sent on to its path with a slash, where a name that is not there is not, fails", async (t) => {
+  // As a framework does that sends a path on to the one with a slash
+  // where that is a route: every path of the part is answered alike as
+  // it is written, and the routes are given away by where they lead.
+  const sends_on = (lead) => async (request, response) => {
+    const path = request.url.split("?")[0];
+    if (!path.startsWith("/admin")) return false;
+    if (path.endsWith("/") && lead(path.slice(0, -1))) {
+      response.statusCode = 301;
+      response.setHeader("location", path.slice(0, -1));
+      response.end();
+    } else {
+      response.statusCode = 404;
+      response.end("no such page");
+    }
+    return true;
+  };
+  const telling = await site({ answer: sends_on((path) => ROUTES.includes(path)) });
+  t.after(telling.close);
+  const found = await check({ url: telling.url, under: "/admin", has: ROUTES, rounds: 6, timing: "off" });
+  assert.equal(found.ok, false);
+  const failed = said(found, "fail");
+  assert.equal(failed.length, 2, JSON.stringify(failed));
+  assert.ok(failed[0].includes("/admin/users is there, asked for as /admin/users/: 301 there, 404 at the names beside it"), failed[0]);
+  // A site that sends every path on alike gives nothing away: where
+  // each leads is the path's own, as between two names that are not there.
+  const alike = await site({ answer: sends_on(() => true) });
+  t.after(alike.close);
+  const passing = await check({ url: alike.url, under: "/admin", has: ROUTES, rounds: 6, timing: "off" });
+  assert.equal(passing.ok, true, JSON.stringify(passing.lines, null, 1));
 });
 
 test("one route among many that tells is not hidden by the others", async (t) => {

@@ -10,13 +10,14 @@ from ._paths import Reading, read
 #: Seconds a decision may take before the caller is kept out.
 PATIENCE = 3.0
 
-#: A bare answer that nothing is there. No cache between may keep it: it
-#: would be given to whoever asks next, the staff among them.
+#: What every answer to a caller who is kept out says of caches,
+#: whoever made the answer: no cache between may keep it. It would be
+#: given to whoever asks next, the staff among them.
+KEPT_BY_NO_CACHE = ("cache-control", "private, no-store")
+
+#: A bare answer that nothing is there.
 NOTHING_THERE_STATUS = 404
-NOTHING_THERE_HEADERS = (
-    ("content-type", "text/plain; charset=utf-8"),
-    ("cache-control", "private, no-store"),
-)
+NOTHING_THERE_HEADERS = (("content-type", "text/plain; charset=utf-8"), KEPT_BY_NO_CACHE)
 NOTHING_THERE_BODY = b"Not Found\n"
 
 

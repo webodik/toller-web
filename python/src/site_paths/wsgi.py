@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from ._paths import Reading, decoded_once, read
-from ._wall import NOTHING_THERE_BODY, NOTHING_THERE_HEADERS, NOTHING_THERE_STATUS, Part, check_allow
+from ._wall import KEPT_BY_NO_CACHE, NOTHING_THERE_BODY, NOTHING_THERE_HEADERS, NOTHING_THERE_STATUS, Part, check_allow
 
 Environ = dict[str, Any]
 StartResponse = Callable[..., Any]
@@ -28,7 +28,8 @@ _AS_WRITTEN = ("RAW_URI", "REQUEST_URI")
 
 def _readings(environ: Environ) -> list[Reading]:
     """A request's path as it was sent, and as the server passes it on."""
-    found = []
+    found: list[Reading] = []
+    written: list[bytes] = []
     for name in _AS_WRITTEN:
         asked = environ.get(name)
         if asked:
@@ -36,13 +37,18 @@ def _readings(environ: Environ) -> list[Reading]:
             # A proxy may be asked with the whole address.
             if "://" in target:
                 target = "/" + target.split("://", 1)[1].partition("/")[2]
-            found.append(read(target.encode("latin-1", "replace")))
+            written.append(target.encode("latin-1", "replace"))
+    found.extend(read(target) for target in written)
     # The server has decoded these once, into bytes kept one to a letter.
     script = environ.get("SCRIPT_NAME", "").encode("latin-1", "replace")
     info = environ.get("PATH_INFO", "").encode("latin-1", "replace")
     found.append(read(decoded_once(script + info)))
+    # An application that is mounted below another is given the rest of
+    # the path, and its owner may name a part from the top of the site
+    # or from where the application is mounted: each is a reading.
     if script:
         found.append(read(decoded_once(info)))
+        found.extend(read(target[len(script) :] or b"/") for target in written if target.startswith(script))
     return found
 
 
@@ -62,6 +68,8 @@ class Wall:
     answers in the site's place. Left out, a bare 404 is answered, which
     may differ from the site's own and so show that something is kept
     here, though not what.
+
+    Whatever answers, the answer says that no cache may keep it.
     """
 
     def __init__(
@@ -92,6 +100,15 @@ class Wall:
 
     def _refuse(self, environ: Environ, start_response: StartResponse) -> Iterable[bytes]:
         """Answers a caller who is kept out, whatever goes wrong in it."""
+        started = False
+
+        def starting(status: str, said: list[tuple[str, str]], *more: Any) -> Any:
+            # Whoever made the answer, no cache between may keep it.
+            nonlocal started
+            started = True
+            kept = [(name, value) for name, value in said if name.lower() != "cache-control"]
+            return start_response(status, [*kept, KEPT_BY_NO_CACHE], *more)
+
         if isinstance(self._missing, str):
             # The application answers as for a path it does not have.
             elsewhere = dict(environ)
@@ -99,15 +116,8 @@ class Wall:
             for name in _AS_WRITTEN:
                 if name in elsewhere:
                     elsewhere[name] = self._missing
-            return self._app(elsewhere, start_response)
+            return self._app(elsewhere, starting)
         if self._missing is not None:
-            started = False
-
-            def starting(*told: Any, **named: Any) -> Any:
-                nonlocal started
-                started = True
-                return start_response(*told, **named)
-
             try:
                 return self._missing(environ, starting)
             except Exception:

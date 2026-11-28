@@ -1,7 +1,6 @@
 """How a path is read, and which paths a part holds."""
 
 import json
-import pathlib
 import re
 import unittest
 
@@ -9,7 +8,8 @@ from site_paths import plain
 from site_paths._paths import decoded_once, read
 from site_paths._wall import Part
 
-VECTORS = pathlib.Path(__file__).parents[2] / "vectors"
+from . import VECTORS
+
 
 
 class Reading(unittest.TestCase):

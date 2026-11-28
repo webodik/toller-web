@@ -7,5 +7,8 @@ urlpatterns = [
     path("account", site.account),
     path("admin/users", site.staff),
     path("admin/export.csv", site.staff),
+    # Routes that end with a slash, as most of a Django site's do.
+    path("admin/reports/", site.staff),
+    path("about/", site.page),
     path("admin/<str:tenant>/users", site.staff),
 ]

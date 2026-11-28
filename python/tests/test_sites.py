@@ -58,11 +58,11 @@ class Site:
         self.server.stderr.close()
 
     def asked(self, path, cookie=None):
-        """Asks for a path as it is written here: the status and the body."""
+        """Asks for a path as it is written here: the status, the body, and what is said of caches and of where to go."""
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         connection.request("GET", path, headers={"cookie": cookie} if cookie else {})
         answer = connection.getresponse()
-        found = answer.status, answer.read()
+        found = answer.status, answer.read(), answer.getheader("cache-control"), answer.getheader("location")
         connection.close()
         return found
 
@@ -84,15 +84,38 @@ class Sites(unittest.TestCase):
                 self.assertEqual(code, 0, f"{name}\n{said}")
                 # A route that is there, a name that is not, and dots where
                 # a route has a parameter are all answered alike.
+                # And no cache between may keep what a caller who is kept out got.
                 missing = site.asked("/admin/qzvkp")
-                self.assertEqual(missing[0], 404, name)
+                self.assertEqual((missing[0], missing[2], missing[3]), (404, "private, no-store", None), name)
                 for path in ["/admin/users", "/admin/x/users", *DOTS]:
                     self.assertEqual(site.asked(path), missing, f"{name}: {path}")
                 self.assertEqual(site.asked("/admin/users", who.CUSTOMER), missing, name)
                 # The staff go on to the routes, and the rest of the site is as it was.
-                self.assertEqual(site.asked("/admin/users", who.STAFF), (200, b"rows"), name)
-                self.assertEqual(site.asked("/admin/x/users", who.STAFF), (200, b"rows"), name)
+                self.assertEqual(site.asked("/admin/users", who.STAFF)[:2], (200, b"rows"), name)
+                self.assertEqual(site.asked("/admin/x/users", who.STAFF)[:2], (200, b"rows"), name)
                 self.assertEqual(site.asked("/")[0], 200, name)
+                if name.startswith("Django"):
+                    # A route that ends with a slash, asked for without
+                    # one, is not sent on to it: Django's middleware that
+                    # would do so comes after the wall. A page outside
+                    # the part is sent on as ever.
+                    self.assertEqual(site.asked("/admin/reports"), missing, name)
+                    self.assertEqual(site.asked("/admin/reports/", who.STAFF)[:2], (200, b"rows"), name)
+                    self.assertEqual(site.asked("/about")[::3], (301, "/about/"), name)
+                if name.startswith("FastAPI"):
+                    # What the site publishes of itself names no route of
+                    # the staff's.
+                    status, published = site.asked("/openapi.json")[:2]
+                    self.assertEqual(status, 200, name)
+                    self.assertIn(b"/account", published)
+                    for kept in (b"/admin", b"/staff", b"tenant"):
+                        self.assertNotIn(kept, published, name)
+                    # An application mounted below the site keeps its
+                    # part, named from where it is mounted.
+                    there = site.asked("/office/staff/users")
+                    self.assertEqual((there[0], there[2]), (404, "private, no-store"), name)
+                    self.assertEqual(there, site.asked("/office/staff/qzvkp"), name)
+                    self.assertEqual(site.asked("/office/staff/users", who.STAFF)[:2], (200, b"rows"), name)
 
     def test_with_no_wall_the_check_fails_on_every_site(self):
         for name, command in SERVERS.items():

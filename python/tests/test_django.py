@@ -7,15 +7,16 @@ import django
 from django.conf import settings
 
 if not settings.configured:
-    settings.configure(ALLOWED_HOSTS=["*"], ROOT_URLCONF=__name__, MIDDLEWARE=[])
+    settings.configure(ALLOWED_HOSTS=["*"], ROOT_URLCONF=__name__, MIDDLEWARE=[], SECRET_KEY="of no use to anybody")
     django.setup()
 
-from django.http import Http404, HttpResponse  # noqa: E402
-from django.test import AsyncRequestFactory, RequestFactory  # noqa: E402
+from django.core.exceptions import ImproperlyConfigured  # noqa: E402
+from django.core.handlers.base import BaseHandler  # noqa: E402
+from django.http import HttpResponse  # noqa: E402
+from django.test import AsyncRequestFactory, RequestFactory, override_settings  # noqa: E402
+from django.urls import path  # noqa: E402
 
 from site_paths.django import wall  # noqa: E402
-
-urlpatterns = []
 
 
 def site(request):
@@ -30,7 +31,20 @@ def failing(request):
     raise RuntimeError("the session store is down")
 
 
+urlpatterns = [path("admin/reports/", site), path("about/", site)]
+staff = wall(under="/admin", allow=lambda request: False)
+COMMON = "django.middleware.common.CommonMiddleware"
+LOCALE = "django.middleware.locale.LocaleMiddleware"
+WALL = f"{__name__}.staff"
+
+
 class Django(unittest.TestCase):
+    def kept_out(self, response):
+        """The site's own page for a missing path, which no cache may keep."""
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+        self.assertIn(b"Not Found", response.content)
+
     def test_only_true_lets_a_caller_in_and_the_rest_of_the_site_is_untouched(self):
         ask = RequestFactory()
         for allow, let_in in ((lambda request: True, True), (lambda request: 1, False), (lambda request: None, False), (failing, False)):
@@ -38,9 +52,7 @@ class Django(unittest.TestCase):
             if let_in:
                 self.assertEqual(kept(ask.get("/admin/users")).content, b"the site")
             else:
-                # Django makes the site's own page for a missing path of this.
-                with self.assertRaises(Http404):
-                    kept(ask.get("/admin/users"))
+                self.kept_out(kept(ask.get("/admin/users")))
             self.assertEqual(kept(ask.get("/about")).content, b"the site")
         with self.assertRaises(TypeError):
             wall(under="/admin", allow=None)
@@ -51,22 +63,21 @@ class Django(unittest.TestCase):
         asked.who = "staff"
         self.assertEqual(kept(asked).content, b"the site")
         asked.who = "customer"
-        with self.assertRaises(Http404):
-            kept(asked)
+        self.kept_out(kept(asked))
 
-    def test_an_answer_of_the_sites_own_is_given_where_there_is_one(self):
+    def test_an_answer_of_the_sites_own_is_given_where_there_is_one_and_no_cache_may_keep_it(self):
         ask = RequestFactory()
-        own = wall(under="/admin", allow=lambda request: False, missing=lambda request: HttpResponse("nothing here", status=404))(site)
-        self.assertEqual(own(ask.get("/admin/users")).content, b"nothing here")
-        with self.assertRaises(Http404):
-            wall(under="/admin", allow=lambda request: False, missing=failing)(site)(ask.get("/admin/users"))
+        page = HttpResponse("nothing here", status=404, headers={"Cache-Control": "public, max-age=60"})
+        own = wall(under="/admin", allow=lambda request: False, missing=lambda request: page)(site)
+        answer = own(ask.get("/admin/users"))
+        self.assertEqual((answer.content, answer.headers["Cache-Control"]), (b"nothing here", "private, no-store"))
+        self.kept_out(wall(under="/admin", allow=lambda request: False, missing=failing)(site)(ask.get("/admin/users")))
 
     def test_dots_where_a_route_has_a_parameter_do_not_lead_past_the_wall(self):
         kept = wall(under="/admin", allow=lambda request: False)(site)
         ask = RequestFactory()
-        for path in ("/admin/../users", "/admin/%2e%2e/users", "/admin/..;/users"):
-            with self.assertRaises(Http404, msg=path):
-                kept(ask.get(path))
+        for asked in ("/admin/../users", "/admin/%2e%2e/users", "/admin/..;/users"):
+            self.kept_out(kept(ask.get(asked)))
 
     def test_where_django_runs_on_asgi_the_decision_is_awaited_or_made_in_a_thread(self):
         async def in_time(request):
@@ -79,11 +90,32 @@ class Django(unittest.TestCase):
         ask = AsyncRequestFactory()
         for allow, let_in in ((in_time, True), (lambda request: True, True), (lambda request: False, False), (failing, False), (late, False)):
             kept = wall(under="/admin", allow=allow, patience=0.05)(site_awaited)
+            answer = asyncio.run(kept(ask.get("/admin/users")))
             if let_in:
-                self.assertEqual(asyncio.run(kept(ask.get("/admin/users"))).content, b"the site")
+                self.assertEqual(answer.content, b"the site")
             else:
-                with self.assertRaises(Http404):
-                    asyncio.run(kept(ask.get("/admin/users")))
+                self.kept_out(answer)
+
+    def test_middleware_that_would_turn_the_walls_answer_into_a_redirect_has_to_come_after_it(self):
+        # Django's own middleware looks at an answer that nothing is
+        # there, and redirects where the path with a slash, or with a
+        # language before it, is a route. Above the wall it would do so
+        # for a route that is there and not for a name that is not.
+        for above in (COMMON, LOCALE):
+            with override_settings(MIDDLEWARE=[above, WALL]), self.assertRaises(ImproperlyConfigured) as refused:
+                BaseHandler().load_middleware()
+            self.assertIn(above.rsplit(".", 1)[1], str(refused.exception))
+        with override_settings(MIDDLEWARE=[WALL, LOCALE, COMMON]):
+            handler = BaseHandler()
+            handler.load_middleware()
+            ask = RequestFactory()
+            # A route that is there with a slash, asked for without one,
+            # and a name that is not there are answered alike. A page
+            # outside the part is redirected as ever.
+            there, not_there = handler.get_response(ask.get("/admin/reports")), handler.get_response(ask.get("/admin/qzvkp"))
+            self.kept_out(there)
+            self.assertEqual((there.status_code, there.content, there.headers.get("Location")), (not_there.status_code, not_there.content, not_there.headers.get("Location")))
+            self.assertEqual(handler.get_response(ask.get("/about")).status_code, 301)
 
 
 if __name__ == "__main__":

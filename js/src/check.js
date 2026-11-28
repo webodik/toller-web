@@ -50,6 +50,10 @@
 // from anything it did not fetch.
 
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+// What a site gives to whoever asks, beside its pages: what it tells
+// crawlers, and where frameworks publish the list of an interface's
+// routes unless they are told not to.
+const PUBLISHED = ["/robots.txt", "/sitemap.xml", "/openapi.json", "/swagger.json", "/v3/api-docs"];
 // How far the shares of the answers to two groups of paths may lie
 // apart before the answers tell the groups apart: half the summed
 // difference of the shares, where nought is alike and one is nothing in
@@ -261,22 +265,27 @@ export async function check({
     };
     // What differs between two names that the part has neither of is
     // the path's own doing, and no part of the comparison.
-    const of_the_path = new Set();
-    for (const pair of siblings) {
-      const [one, other] = pair.map((path) => seen.get(path).map(parts));
-      for (const name of new Set([...one, ...other].flatMap((answer) => [...answer.keys()]))) {
-        const values = (answers) => answers.map((answer) => answer.get(name) ?? "");
-        if (name !== "status" && shares_apart(values(one), values(other)) >= OF_THE_PATH) of_the_path.add(name);
+    const own_doing = (got) => {
+      const found = new Set();
+      for (const pair of siblings) {
+        const [one, other] = pair.map((path) => got.get(path).map(parts));
+        for (const name of new Set([...one, ...other].flatMap((answer) => [...answer.keys()]))) {
+          const values = (answers) => answers.map((answer) => answer.get(name) ?? "");
+          if (name !== "status" && shares_apart(values(one), values(other)) >= OF_THE_PATH) found.add(name);
+        }
       }
-    }
+      return found;
+    };
+    const of_the_path = own_doing(seen);
     if (of_the_path.size > 0) {
       say("note", `left out of what is compared, since it differs from one name the part does not have to another: ${[...of_the_path].join(", ")}`);
     }
-    const written = (answer) =>
+    const written_without = (left_out) => (answer) =>
       [...parts(answer)]
-        .filter(([name]) => !of_the_path.has(name))
+        .filter(([name]) => !left_out.has(name))
         .map(([name, value]) => `${name}: ${value}`)
         .join("; ");
+    const written = written_without(of_the_path);
     // The parts that two groups of answers differ in, the status aside.
     const differ_in = (one, other) => {
       const [a, b] = [one.map(parts), other.map(parts)];
@@ -362,6 +371,30 @@ export async function check({
       }
       if (same) say("pass", `to ${who} the answers to ${method} are alike as well`);
     }
+    // The same with each path's last slash the other way, a few times
+    // each. A server or a framework may send a path on to the one with
+    // a slash, or without, where that is a route, and so say that it is
+    // one. Where each is sent is the path's own doing, as between two
+    // names that are not there, and is left out the same way.
+    {
+      const turned = (path) => (path.endsWith("/") ? path.slice(0, -1) : `${path}/`);
+      const got = new Map();
+      for (let round = 0; round < Math.min(rounds, 4); round += 1) {
+        for (const [path, is] of paths) {
+          if (is !== "elsewhere") got.set(path, [...(got.get(path) ?? []), await ask(turned(path), header)]);
+        }
+      }
+      const as_turned = written_without(own_doing(got));
+      let same = true;
+      for (const [at, route] of has.entries()) {
+        const [there, beside_it] = [got.get(route), siblings[at].flatMap((path) => got.get(path))];
+        if (shares_apart(there.map(as_turned), beside_it.map(as_turned)) > SHARES_APART) {
+          same = false;
+          say("fail", `to ${who} the answers tell that ${route} is there, asked for as ${turned(route)}: ${told_by(there, beside_it)}`);
+        }
+      }
+      if (same) say("pass", `to ${who} the answers are alike with the last slash the other way as well`);
+    }
     // Whether the part itself shows is worth knowing, and is no failure:
     // what is kept is which routes it has.
     const [not_there, outside] = [absent.flatMap((path) => seen.get(path)), seen.get(elsewhere)];
@@ -392,7 +425,8 @@ export async function check({
 
   // What the site sends to whoever asks may name what the answers keep:
   // its page, the scripts the page loads or tells a browser to fetch
-  // ahead, their maps, and what it tells crawlers.
+  // ahead, their maps, what it tells crawlers, and what a framework
+  // publishes of its interface.
   try {
     const origin = new URL(base).origin;
     const page = await fetch(base + "/", { redirect: "follow" });
@@ -407,9 +441,9 @@ export async function check({
       const map = await fetch(`${script.origin}${script.pathname}.map`, { redirect: "manual" });
       sent.push([`${script.pathname}.map`, map.status === 200 ? await map.text() : (await map.arrayBuffer(), ""), "is given to whoever asks"]);
     }
-    for (const told_to_crawlers of ["/robots.txt", "/sitemap.xml"]) {
-      const file = await fetch(base + told_to_crawlers, { redirect: "manual" });
-      sent.push([told_to_crawlers, file.status === 200 ? await file.text() : (await file.arrayBuffer(), ""), "is given to whoever asks"]);
+    for (const published of PUBLISHED) {
+      const file = await fetch(base + published, { redirect: "manual" });
+      sent.push([published, file.status === 200 ? await file.text() : (await file.arrayBuffer(), ""), "is given to whoever asks"]);
     }
     for (const [where, content, how] of sent) {
       const names = [...has.filter((path) => content.includes(path)), ...(content.includes(start + "/") && !has.some((path) => content.includes(path)) ? [`${start}/`] : [])];

@@ -1,13 +1,13 @@
 """The wall before a WSGI application."""
 
 import json
-import pathlib
 import unittest
 from urllib.parse import unquote_to_bytes
 
 from site_paths.wsgi import Wall
 
-VECTORS = pathlib.Path(__file__).parents[2] / "vectors"
+from . import VECTORS
+
 
 
 def site(environ, start_response):
@@ -65,25 +65,34 @@ class Wsgi(unittest.TestCase):
     def test_the_sites_own_answer_for_a_missing_path_is_given_where_one_is_named(self):
         kept = Wall(site, under="/admin", allow=nobody, missing="/nothing-here")
         there, not_there = asked(kept, "/admin/users"), asked(kept, "/admin/qzvkp")
-        self.assertEqual(there, (404, {"x-powered-by": "the site"}, b"no such page"))
+        self.assertEqual(there, (404, {"x-powered-by": "the site", "cache-control": "private, no-store"}, b"no such page"))
         self.assertEqual(there, not_there)
 
+        # Whatever the site's answer says of a cache, no cache between
+        # may keep what a caller who was kept out got.
         def own(environ, start_response):
-            start_response("404 Not Found", [("x-made-by", "the owner")])
+            start_response("404 Not Found", [("x-made-by", "the owner"), ("Cache-Control", "public, max-age=60")])
             return [b"nothing here"]
 
         def failing(environ, start_response):
             raise RuntimeError("the page could not be made")
 
-        self.assertEqual(asked(Wall(site, under="/admin", allow=nobody, missing=own), "/admin/users")[2], b"nothing here")
+        status, headers, body = asked(Wall(site, under="/admin", allow=nobody, missing=own), "/admin/users")
+        self.assertEqual((body, headers), (b"nothing here", {"x-made-by": "the owner", "cache-control": "private, no-store"}))
         self.assertEqual(asked(Wall(site, under="/admin", allow=nobody, missing=failing), "/admin/users")[2], b"Not Found\n")
 
     def test_a_path_is_read_as_written_and_as_the_server_passes_it_on(self):
         kept = Wall(site, under="/admin", allow=nobody)
         # A server that says nothing of how the path was written.
         self.assertEqual(asked(kept, "/admin/../users", written=False)[0], 404)
-        # An application mounted below another is given the rest of the path.
+        # An application mounted below another is given the rest of the
+        # path. A part is kept whether it is named from the top of the
+        # site or from where the application is mounted.
         self.assertEqual(asked(kept, "/users", written=False, SCRIPT_NAME="/admin")[0], 404)
+        for under in ("/staff", "/office/staff"):
+            mounted = Wall(site, under=under, allow=nobody)
+            self.assertEqual(asked(mounted, "/staff/users", SCRIPT_NAME="/office", RAW_URI="/office/staff/users")[0], 404, under)
+            self.assertEqual(asked(mounted, "/about", SCRIPT_NAME="/office", RAW_URI="/office/about")[0], 200, under)
         # A percent sign the server has decoded already is not an escape.
         self.assertEqual(asked(kept, "/%2561dmin/users")[0], 200)
         # A proxy may be asked with the whole address.

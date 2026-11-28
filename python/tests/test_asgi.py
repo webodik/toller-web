@@ -2,13 +2,13 @@
 
 import asyncio
 import json
-import pathlib
 import unittest
 from urllib.parse import unquote_to_bytes
 
 from site_paths.asgi import Wall
 
-VECTORS = pathlib.Path(__file__).parents[2] / "vectors"
+from . import VECTORS
+
 
 
 async def site(scope, receive, send):
@@ -90,26 +90,38 @@ class Asgi(unittest.TestCase):
         # alike for a route that is there and one that is not.
         kept = Wall(site, under="/admin", allow=nobody, missing="/nothing-here")
         there, not_there = answer(asked(kept, "/admin/users")), answer(asked(kept, "/admin/qzvkp"))
-        self.assertEqual(there, (404, {"x-powered-by": "the site"}, b"no such page"))
+        self.assertEqual(there, (404, {"x-powered-by": "the site", "cache-control": "private, no-store"}, b"no such page"))
         self.assertEqual(there, not_there)
 
-        # An application that answers in the site's place, and one that fails.
+        # An application that answers in the site's place, and one that
+        # fails. Whatever the site's answer says of a cache, no cache
+        # between may keep what a caller who was kept out got: it would
+        # be given to whoever asks next, the staff among them.
         async def own(scope, receive, send):
-            await send({"type": "http.response.start", "status": 404, "headers": [(b"x-made-by", b"the owner")]})
+            await send({"type": "http.response.start", "status": 404, "headers": [(b"x-made-by", b"the owner"), (b"Cache-Control", b"public, max-age=60")]})
             await send({"type": "http.response.body", "body": b"nothing here"})
 
         async def failing(scope, receive, send):
             raise RuntimeError("the page could not be made")
 
-        self.assertEqual(answer(asked(Wall(site, under="/admin", allow=nobody, missing=own), "/admin/users"))[2], b"nothing here")
+        status, headers, body = answer(asked(Wall(site, under="/admin", allow=nobody, missing=own), "/admin/users"))
+        self.assertEqual((body, headers), (b"nothing here", {"x-made-by": "the owner", "cache-control": "private, no-store"}))
         self.assertEqual(answer(asked(Wall(site, under="/admin", allow=nobody, missing=failing), "/admin/users"))[2], b"Not Found\n")
 
     def test_a_path_is_read_as_written_and_as_the_server_passes_it_on(self):
         kept = Wall(site, under="/admin", allow=nobody)
         # A server that says nothing of how the path was written.
         self.assertEqual(answer(asked(kept, "/admin/../users", decoded=False))[0], 404)
-        # An application mounted below another is given the rest of the path.
+        # An application mounted below another is given the rest of the
+        # path, or the whole of it with the start it is mounted under
+        # beside. A part is kept whether it is named from the top of the
+        # site or from where the application is mounted.
         self.assertEqual(answer(asked(kept, "/users", decoded=False, root_path="/admin"))[0], 404)
+        for under in ("/staff", "/office/staff"):
+            mounted = Wall(site, under=under, allow=nobody)
+            self.assertEqual(answer(asked(mounted, "/office/staff/users", root_path="/office"))[0], 404, under)
+            self.assertEqual(answer(asked(mounted, "/office/staff/%2e%2e/x", root_path="/office"))[0], 404, under)
+            self.assertEqual(answer(asked(mounted, "/office/about", root_path="/office"))[0], 200, under)
         # A percent sign the server has decoded already is not an escape.
         self.assertEqual(answer(asked(kept, "/%2561dmin/users"))[0], 200)
 
@@ -118,8 +130,16 @@ class Asgi(unittest.TestCase):
         status, headers, body = answer(asked(kept, "/admin/users", method="HEAD"))
         self.assertEqual((status, body, headers["content-length"]), (404, b"", "10"))
         # A websocket in the part is closed before it is accepted, and
-        # one outside it is the site's.
-        self.assertEqual(asked(kept, "/admin/live", kind="websocket"), [{"type": "websocket.close", "code": 1000}])
+        # one outside it is the site's. It is closed whatever the site
+        # answers a missing path with: that answer is a page, and the
+        # site is not asked to open anything for a caller who is kept out.
+        async def page(scope, receive, send):
+            await send({"type": "http.response.start", "status": 404, "headers": []})
+            await send({"type": "http.response.body", "body": b"nothing here"})
+
+        for missing in (None, "/nothing-here", page):
+            closing = Wall(site, under="/admin", allow=nobody, missing=missing)
+            self.assertEqual(asked(closing, "/admin/live", kind="websocket"), [{"type": "websocket.close", "code": 1000}])
         self.assertEqual(asked(kept, "/live", kind="websocket"), [{"type": "websocket.accept"}])
         # What is neither is passed on untouched.
         seen = []
