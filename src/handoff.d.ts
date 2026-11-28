@@ -1,5 +1,7 @@
 /** What a caller of a wall or a hand-off may say beside the request. */
 export interface Told {
+  /** The path as the server was asked for it, where the request's own address has had its dots resolved. */
+  path?: string;
   /** The visitor's address, where no header names it. */
   address?: string;
   /** The request's body, where the request itself holds none. */

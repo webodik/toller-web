@@ -137,3 +137,28 @@ test("a wall that is mounted on a path, as Express mounts one, still reads the w
     assert.equal(await (await fetch(`${url}/about`)).text(), "the site", which);
   }
 });
+
+test("a route with a parameter in it is not reached past a wall by dots in the parameter's place", async (t) => {
+  // A server that finds its routes by the path as it is written, as
+  // Express does, takes `/admin/../users` for a route `/admin/:tenant/users`.
+  // A wall that resolved the dots first would read `/users`, which is
+  // outside its part, and let the caller through to that route.
+  const keep = walled({ under: "/admin", allow: () => false });
+  const server = createServer((request, response) => keep(request, response, () => response.end(`the site at ${request.url}`)));
+  await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
+  t.after(() => new Promise((closed) => server.close(closed)));
+  // Sent as written: `fetch` would resolve the dots before sending.
+  const { request: ask } = await import("node:http");
+  const status = (path) =>
+    new Promise((done) => {
+      ask({ port: server.address().port, host: "127.0.0.1", path }, (answer) => {
+        answer.resume();
+        answer.on("end", () => done(answer.statusCode));
+      }).end();
+    });
+  for (const path of ["/admin/..", "/admin/%2e%2e", "/admin/%2e%2e/users", "/admin/.%2e/users", "/admin/..;/users", "/x/../admin/%2e%2e/users"]) {
+    assert.equal(await status(path), 404, path);
+  }
+  assert.equal(await status("/about"), 200);
+  assert.equal(await status("/public/admin"), 200);
+});

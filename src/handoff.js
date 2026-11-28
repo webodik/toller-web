@@ -54,6 +54,20 @@ const UTF8 = new TextEncoder();
 // what follows a semicolon for parameters of the part and find the
 // route without them.
 export function plain(path) {
+  return read(path).plain;
+}
+
+// The most segments a path is read to. No site has a page deeper, and
+// reading on would cost time that whoever writes a long address decides.
+const DEEPEST = 64;
+
+// Reads a path: its plain form, and every place it stands at on the way
+// there, each the plain form of a start of it. A server that does not
+// resolve dots finds a route by the path as it is written, so
+// `/admin/../users` stands in `/admin` to that server though its plain
+// form is `/users`. A wall compares its part with all of them. `deep`
+// says that the path has more segments than are read.
+function read(path) {
   // The path's bytes: an escape is the byte it names, and a letter that
   // is written out is the bytes it is escaped as, so that a letter
   // beyond ASCII reads the same either way.
@@ -78,19 +92,35 @@ export function plain(path) {
     .replace(/\/+/g, "/")
     .replace(/[A-Z]/g, (letter) => letter.toLowerCase());
   const kept = [];
+  const stood = [];
+  let segments = 0;
   let slash = merged.endsWith("/");
   for (const whole of merged.split("/")) {
     const piece = whole.split(";")[0];
     if (piece === "") continue;
+    segments += 1;
     if (piece === "." || piece === "..") {
       if (piece === "..") kept.pop();
       slash = true;
     } else {
       kept.push(piece);
+      if (segments <= DEEPEST) stood.push("/" + kept.join("/"));
       slash = merged.endsWith("/");
     }
   }
-  return "/" + kept.join("/") + (kept.length > 0 && slash ? "/" : "");
+  stood.push("/" + kept.join("/") + (kept.length > 0 && slash ? "/" : ""));
+  return { plain: stood.at(-1), stood, deep: segments > DEEPEST };
+}
+
+// How a request's path is read where a wall stands: as the address of
+// the request has it, and as the server was asked for it where that is
+// said (`told.path`). An address of the platform's own kind has its
+// dots resolved before anybody sees it, and the server's router may be
+// looking at the path as it was written.
+function readings(url, told) {
+  const read_of = [read(url.pathname)];
+  if (typeof told.path === "string") read_of.push(read(told.path));
+  return read_of;
 }
 
 // The visitor's address as the header says that whatever stands before
@@ -160,8 +190,11 @@ function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000
   // A pattern marked to go on from where it last stopped would fit only
   // some of the times it is tried: it is tried without those marks.
   const pattern = match && new RegExp(match.source, match.flags.replace(/[gy]/g, ""));
+  const in_part = (path) => (base === null ? pattern.test(path) : path === base || path.startsWith(base + "/"));
   return {
-    covers: (path) => (base === null ? pattern.test(path) : path === base || path.startsWith(base + "/")),
+    // Whether a request is in the part: its path stands there at some
+    // point, in some reading of it, or is deeper than a path is read.
+    covers: (read_of) => read_of.some((one) => one.deep || one.stood.some(in_part)),
     async allows(request, told) {
       let waiting;
       try {
@@ -201,7 +234,7 @@ function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000
 export function wall(settings) {
   const kept = walled(settings);
   return async function keep(request, told = {}) {
-    if (!kept.covers(plain(new URL(request.url).pathname))) return null;
+    if (!kept.covers(readings(new URL(request.url), told))) return null;
     return (await kept.allows(request, told)) ? null : kept.refuse(request, told);
   };
 }
@@ -238,6 +271,8 @@ export function wall(settings) {
 // Returns `handle(request, told)`: the answer to a request for one of
 // the paths, or nothing when the request is the site's to answer. A
 // request that names no visitor is passed nowhere.
+// `told.path` is the path as the server was asked for it, where the
+// request's own address is not that: a wall reads both.
 // `told.address` names the visitor's address where no header does, and
 // `told.body` gives the request's body where the request itself holds
 // none: it is called only for a request whose body goes along.
@@ -378,14 +413,15 @@ export function handoff({ host, key, visitor, fetch = globalThis.fetch, every = 
     // stands whether or not the list has come and the address answers.
     // Where more than one covers the path, the caller is let in only by
     // every one of them, whatever order they were given in.
+    const read_of = kept.length > 0 ? readings(url, told) : [];
     let wall = null;
     for (const one of kept) {
-      if (one.covers(path) && !(await one.allows(request, told))) {
+      if (one.covers(read_of) && !(await one.allows(request, told))) {
         wall = one;
         break;
       }
     }
-    const walled_in = wall === null && kept.some((one) => one.covers(path));
+    const walled_in = wall === null && kept.some((one) => one.covers(read_of));
     if (walled_in) return null;
     if (list === null && !waited && !wall) {
       // The first request waits a moment for the first list, and no

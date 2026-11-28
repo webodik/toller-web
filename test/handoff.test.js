@@ -372,6 +372,29 @@ test("every spelling in the list every implementation is held to reads as the li
   }
 });
 
+test("a wall keeps every path in the list every implementation is held to, and leaves the rest", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const list = JSON.parse(await readFile(new URL("./vectors/wall.json", import.meta.url), "utf8"));
+  // The path is given as the server was asked for it: an address of
+  // the platform's own kind has its dots resolved before anybody sees it.
+  const asked = (keep, path) => keep(new Request("https://www.shop.internal/"), { path });
+  for (const part of list.parts) {
+    const keep = wall({ under: part.under, allow: () => false });
+    for (const path of part.kept) assert.equal((await asked(keep, path))?.status, 404, `${part.under} keeps ${path}`);
+    for (const path of part.left) assert.equal(await asked(keep, path), null, `${part.under} leaves ${path}`);
+  }
+  // A path with more segments than a path is read to is kept by every
+  // wall, wherever it leads.
+  const staff = wall({ under: "/admin", allow: () => false });
+  assert.equal(await asked(staff, "/x".repeat(list.deepest)), null);
+  assert.equal((await asked(staff, "/x".repeat(list.deepest + 1)))?.status, 404);
+  // A pattern is tried on every place the path stands at as well.
+  const maps = wall({ match: /\.js\.map$/, allow: () => false });
+  assert.equal((await asked(maps, "/assets/app.js.map"))?.status, 404);
+  assert.equal((await asked(maps, "/assets/app.js.map/../x"))?.status, 404);
+  assert.equal(await asked(maps, "/assets/app.js"), null);
+});
+
 test("a part named with a letter beyond ASCII is kept, however the letter is written", async () => {
   const office = wall({ under: "/büro", allow: () => false });
   for (const path of ["/büro/akten", "/b%C3%BCro/akten", "/B%c3%bcro", "/büro"]) {

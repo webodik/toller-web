@@ -54,17 +54,28 @@ function of_the_server(one) {
   };
 }
 
-// The request as the platform's own kind, without its body. Its path is
-// the whole path that was asked for: a framework that mounts a handler
-// on a path, as Express does, gives it only the rest in `url` and keeps
-// the whole in `originalUrl`.
+// What the server was asked for, whole: a framework that mounts a
+// handler on a path, as Express does, gives it only the rest in `url`
+// and keeps the whole in `originalUrl`.
+function whole(request) {
+  return request.originalUrl ?? request.url ?? "/";
+}
+
+// The request as the platform's own kind, without its body.
 function asked_of(request) {
   const headers = new Headers();
   for (const [name, value] of Object.entries(request.headers)) {
     if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
   }
-  const asked = request.originalUrl ?? request.url ?? "/";
-  return new Request(new URL(asked, "http://site.invalid"), { method: request.method ?? "GET", headers });
+  return new Request(new URL(whole(request), "http://site.invalid"), { method: request.method ?? "GET", headers });
+}
+
+// The path as it was written, for a wall to read beside the request's
+// address: making that address resolves the path's dots, and a router
+// on Node may find a route by the path as written.
+function as_written(request) {
+  const asked = whole(request);
+  return asked.startsWith("/") ? asked.split("?")[0] : undefined;
 }
 
 // Writes an answer of the platform's kind on the server's response.
@@ -90,7 +101,7 @@ function nothing_there(response) {
 export function handed({ behind, walls = [], ...settings }) {
   const handle = handoff({ ...settings, visitor: behind, walls: walls.map(of_the_server) });
   return async function paths(request, response, next) {
-    const told = { body: () => Readable.toWeb(request), node: { request, response } };
+    const told = { body: () => Readable.toWeb(request), path: as_written(request), node: { request, response } };
     let answer = null;
     try {
       if (!behind) told.address = request.socket.remoteAddress?.replace(/^::ffff:/, "");
@@ -121,7 +132,7 @@ function by_the_site(told, request, response) {
 export function walled(settings) {
   const keep = wall(of_the_server(settings));
   return async function kept(request, response, next) {
-    const told = { node: { request, response } };
+    const told = { path: as_written(request), node: { request, response } };
     let answer;
     try {
       answer = await keep(asked_of(request), told);

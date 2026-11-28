@@ -151,6 +151,10 @@ request and response. Elsewhere (`wall`), `allow` is given the
   and `/admin;v=1/reports` are all `/admin/reports`.
 - **Mounted or not, it reads the whole path.** `app.use(walled(...))`
   and `app.use("/admin", walled(...))` keep the same part.
+- **A path that enters the part and leaves it again by dots is kept
+  too,** such as `/admin/../reports`: some servers find a route by the
+  path as it is written. So is a path of more than 64 segments,
+  wherever it leads.
 - **Keep answers out of caches.** The bare `404` says `cache-control:
   private, no-store`. A `missing` of your own should say so too, and so
   should what your staff are answered: a cache in between that keeps
