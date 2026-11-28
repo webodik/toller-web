@@ -1,0 +1,437 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { handoff, plain, wall } from "../src/handoff.js";
+import { LIST, elsewhere } from "./elsewhere.js";
+
+const KEY = "the-site's-key-for-handing-over";
+const from = (address) => ({ address });
+const get = (path, headers = {}) => new Request(`https://www.shop.internal${path}`, { headers });
+
+test("a request for one of the site's paths is answered from the address, and any other is the site's", async (t) => {
+  const there = await elsewhere(LIST, {
+    "/.env": { status: 200, body: "APP_ENV=production\n" },
+    "/.git/config": { status: 200, body: "[core]\n" },
+  });
+  t.after(there.close);
+  const handle = handoff({ host: there.host, key: KEY });
+
+  const file = await handle(get("/.env"), from("203.0.113.7"));
+  assert.equal(file.status, 200);
+  assert.equal(await file.text(), "APP_ENV=production\n");
+  // However it is spelled: a path is compared in its plain form, and is
+  // passed on as the visitor wrote it.
+  for (const spelled of ["/.ENV", "/%2Eenv", "//.env", "/x/../.env", "/.git//config"]) {
+    const answer = await handle(get(spelled), from("203.0.113.7"));
+    assert.equal(answer?.status, 200, spelled);
+    await answer.text();
+  }
+  assert.equal(there.came.at(-1).url, "/.git//config");
+  // Everything else is the site's, and nothing of it leaves the site.
+  const asked = there.came.length;
+  for (const own of ["/", "/products?page=2", "/.environment", "/git/", "/internal/opsx"]) {
+    assert.equal(await handle(get(own), from("203.0.113.7")), null, own);
+  }
+  assert.equal(there.came.length, asked);
+});
+
+test("of a request that is passed on, only what says who asks and what for leaves the site", async (t) => {
+  const there = await elsewhere(LIST, {
+    "/.env": { status: 200, body: "x" },
+    "/llm/v1/models": { status: 200, body: "{}" },
+  });
+  t.after(there.close);
+  const handle = handoff({ host: there.host, key: KEY, visitor: "x-forwarded-for" });
+  const visitor = {
+    cookie: "session=of-the-site",
+    authorization: "Bearer of-a-real-sign-in",
+    "user-agent": "curl/8.20.0",
+    "if-none-match": '"abc"',
+    range: "bytes=0-9",
+    // What the client wrote itself, and after it what the proxy saw.
+    "x-forwarded-for": "192.0.2.66, 198.51.100.4",
+    "cf-connecting-ip": "192.0.2.66",
+    "x-real-ip": "192.0.2.66",
+  };
+  await (await handle(get("/.env?x=1", visitor))).text();
+  const sent = there.came.at(-1);
+  assert.equal(sent.url, "/.env?x=1");
+  assert.equal(sent.headers["x-site-key"], KEY);
+  // The address the proxy in front added, in the one header the owner
+  // named: no other header and nothing a client wrote before it.
+  assert.equal(sent.headers["x-client-address"], "198.51.100.4");
+  assert.equal(sent.headers["user-agent"], "curl/8.20.0");
+  assert.equal(sent.headers["if-none-match"], '"abc"');
+  assert.equal(sent.headers.range, "bytes=0-9");
+  assert.equal(sent.headers.cookie, undefined);
+  assert.equal(sent.headers.authorization, undefined);
+
+  // At the site's own address for a model, the key a request presents
+  // and its body go along: nothing of the site asks for anything there.
+  const use = new Request("https://www.shop.internal/llm/v1/chat/completions", {
+    method: "POST",
+    headers: { ...visitor, authorization: "Bearer sk-from-a-lure-file", "content-type": "application/json" },
+    body: '{"model":"m","messages":[]}',
+  });
+  const answer = await handle(use, from("203.0.113.7"));
+  await answer.text();
+  const used = there.came.at(-1);
+  assert.equal(used.method, "POST");
+  assert.equal(used.headers.authorization, "Bearer sk-from-a-lure-file");
+  assert.equal(used.headers["content-type"], "application/json");
+  assert.equal(used.body, '{"model":"m","messages":[]}');
+  assert.equal(used.headers.cookie, undefined);
+});
+
+test("what is not there, and what failed there, is the site's to answer, and anything else is the answer", async (t) => {
+  const answers = {};
+  for (const status of [200, 202, 206, 304, 401, 416, 429, 404, 500, 503]) {
+    answers[`/internal/ops/${status}`] = { status, headers: { "retry-after": "20" } };
+  }
+  const there = await elsewhere(LIST, answers);
+  t.after(there.close);
+  // With no rest after a failure, so that each status is asked for.
+  const handle = handoff({ host: there.host, key: KEY, rest: 0 });
+  for (const status of [200, 202, 206, 304, 401, 416, 429]) {
+    const answer = await handle(get(`/internal/ops/${status}`), from("203.0.113.7"));
+    assert.equal(answer?.status, status);
+    assert.equal(answer.headers.get("retry-after"), "20");
+    await answer.body?.cancel();
+  }
+  for (const status of [404, 500, 503]) {
+    const reached = there.came.length;
+    assert.equal(await handle(get(`/internal/ops/${status}`), from("203.0.113.7")), null, String(status));
+    assert.equal(there.came.length, reached + 1, String(status));
+  }
+  // A request that names no visitor is passed nowhere, whatever
+  // headers it brings: no header was named as the proxy's.
+  assert.equal(await handle(get("/.env", { "x-forwarded-for": "198.51.100.4", "x-real-ip": "198.51.100.4" })), null);
+});
+
+test("the list is asked for again away from any request, and the last one is kept while the address is down", async (t) => {
+  const there = await elsewhere([LIST[0]], { "/.env": { status: 200 }, "/backup.sql": { status: 200 } });
+  t.after(there.close);
+  const failures = [];
+  const handle = handoff({ host: there.host, key: KEY, every: 30, rest: 0, failed: (error) => failures.push(error) });
+  const asks = async (path) => (await handle(get(path), from("203.0.113.7")))?.status ?? null;
+
+  assert.equal(await asks("/.env"), 200);
+  assert.equal(await asks("/backup.sql"), null);
+  assert.equal(there.state.lists, 1);
+  // A path is added where the list is kept. Within the time the list
+  // is asked for again, and nothing was put into the site for it.
+  there.state.paths = [LIST[0], { path: "/backup.sql", match: "exact", model: false, trail: false }];
+  await new Promise((later) => setTimeout(later, 40));
+  await asks("/");
+  await new Promise((later) => setTimeout(later, 40));
+  assert.equal(await asks("/backup.sql"), 200);
+  // The address stops answering. The list that was there stays, the
+  // site's own requests are answered as fast as ever, and the owner's
+  // log hears of it.
+  there.state.down = true;
+  await new Promise((later) => setTimeout(later, 40));
+  await asks("/");
+  await new Promise((later) => setTimeout(later, 40));
+  assert.equal(await asks("/products"), null);
+  assert.equal(await asks("/backup.sql"), null, "what failed there is the site's to answer");
+  assert.ok(failures.length >= 1);
+  there.state.down = false;
+  await new Promise((later) => setTimeout(later, 40));
+  await asks("/");
+  await new Promise((later) => setTimeout(later, 40));
+  assert.equal(await asks("/backup.sql"), 200);
+});
+
+test("after an answer failed, nothing is passed on for a while, and no request waits to find that out", async (t) => {
+  const there = await elsewhere(LIST, { "/.env": { status: 200 }, "/.git/config": { status: 200 } });
+  t.after(there.close);
+  const handle = handoff({ host: there.host, key: KEY, rest: 150 });
+  const asks = async (path) => (await handle(get(path), from("203.0.113.7")))?.status ?? null;
+  assert.equal(await asks("/.env"), 200);
+  // The address fails once. The requests that follow are the site's at
+  // once, for the paths too, and none of them reaches the address.
+  there.state.down = true;
+  assert.equal(await asks("/.env"), null);
+  there.state.down = false;
+  const reached = there.came.length;
+  const begun = Date.now();
+  for (const path of ["/.env", "/.git/config", "/"]) assert.equal(await asks(path), null, path);
+  assert.ok(Date.now() - begun < 50, `${Date.now() - begun} ms`);
+  assert.equal(there.came.length, reached);
+  // After the rest it is asked again.
+  await new Promise((later) => setTimeout(later, 170));
+  assert.equal(await asks("/.env"), 200);
+});
+
+test("where no list was ever given, every request is the site's, and only the first waits a moment for one", async (t) => {
+  // An address that takes a connection and never answers.
+  const silent = createServer(() => {});
+  await new Promise((listening) => silent.listen(0, "127.0.0.1", listening));
+  t.after(() => {
+    silent.closeAllConnections();
+    silent.close();
+  });
+  const handle = handoff({ host: `http://127.0.0.1:${silent.address().port}`, key: KEY, patience: 200 });
+  const timed = async (path) => {
+    const begun = Date.now();
+    assert.equal(await handle(get(path), from("203.0.113.7")), null);
+    return Date.now() - begun;
+  };
+  const first = await timed("/.env");
+  assert.ok(first >= 150 && first < 1000, `${first} ms`);
+  for (const path of ["/", "/.env", "/products"]) {
+    const took = await timed(path);
+    assert.ok(took < 100, `${path}: ${took} ms`);
+  }
+  assert.throws(() => handoff({ host: "", key: KEY }), TypeError);
+});
+
+test("a path is compared as the most forgiving server would read it", () => {
+  assert.equal(plain("/a/./b/../c"), "/a/c");
+  assert.equal(plain("/A%2fB"), "/a/b");
+  assert.equal(plain("\\.git\\HEAD"), "/.git/head");
+  assert.equal(plain("/.git/"), "/.git/");
+  assert.equal(plain("/"), "/");
+});
+
+// The list of a site that has one path where a file is answered and
+// others where nothing is.
+const QUIET = [
+  { path: "/.env", match: "exact", model: false, trail: false, answers: true },
+  { path: "/backup.zip", match: "exact", model: false, trail: false, answers: false },
+  { path: "/api/v1/admin", match: "exact", model: false, trail: false, answers: false },
+  { path: "/api/v1/admin/", match: "prefix", model: false, trail: false, answers: false },
+];
+
+test("a request for a path where nothing is answered is passed on and not waited for", async (t) => {
+  const there = await elsewhere(QUIET, { "/.env": { status: 200, body: "x" } });
+  t.after(there.close);
+  const handle = handoff({ host: there.host, key: KEY });
+  await (await handle(get("/.env"), from("203.0.113.7"))).text();
+  // The address is slow from here on. The site answers its own path at
+  // once all the same, as it answers any path it does not have.
+  there.state.slow = 300;
+  const sent = [];
+  const began = performance.now();
+  const answer = await handle(get("/backup.zip"), { address: "203.0.113.7", waitUntil: (going) => sent.push(going) });
+  assert.equal(answer, null);
+  assert.ok(performance.now() - began < 150, "the site was kept waiting");
+  // It was passed on, so the owner is told, and the platform was given
+  // what is still going so that it is not cut off.
+  assert.equal(sent.length, 1);
+  await sent[0];
+  assert.equal(there.came.at(-1).url, "/backup.zip");
+  assert.equal(there.came.at(-1).headers["x-client-address"], "203.0.113.7");
+  // A path where something is answered is waited for, as before.
+  const file = await handle(get("/.env"), from("203.0.113.7"));
+  assert.equal(await file.text(), "x");
+});
+
+test("a request of an owner's check is passed on as any other is, and nothing it carries is waited for", async (t) => {
+  const there = await elsewhere(QUIET, { "/backup.zip": { status: 200, body: "never the answer" } });
+  t.after(there.close);
+  const handle = handoff({ host: there.host, key: KEY, walls: [{ under: "/api/v1/admin", allow: () => false }] });
+  await handle(get("/"), from("203.0.113.7"));
+  // The address is slow, and the site answers at once whatever word a
+  // request carries: whoever read this package can ask for no delay
+  // that would say which paths are handed over.
+  there.state.slow = 300;
+  const sent = [];
+  const told = { address: "203.0.113.7", waitUntil: (going) => sent.push(going) };
+  for (const word of ["a-word", "0123456789abcdef0123456789abcdef", ""]) {
+    const began = performance.now();
+    assert.equal(await handle(get(`/backup.zip?check=${word}`), told), null, word);
+    assert.ok(performance.now() - began < 150, `waited for the word "${word}"`);
+  }
+  // Each was passed on with its word, so that the address knows the
+  // owner's own check for one and keeps what it was told.
+  await Promise.all(sent);
+  assert.deepEqual(there.came.map((one) => one.url), ["/backup.zip?check=a-word", "/backup.zip?check=0123456789abcdef0123456789abcdef", "/backup.zip?check="]);
+  // At a wall the word goes along with the part, and nothing else of
+  // what was asked.
+  there.state.slow = 0;
+  const kept_out = await handle(get("/api/v1/admin/customers/7?check=a-word&reset=a-private-word"), told);
+  assert.equal(kept_out.status, 404);
+  await Promise.all(sent);
+  assert.equal(there.came.at(-1).url, "/api/v1/admin/?check=a-word");
+});
+
+test("behind a wall a route that is there and one that is not are answered alike to whoever is not let in", async (t) => {
+  const there = await elsewhere(QUIET);
+  t.after(there.close);
+  const staff = (request) => request.headers.get("cookie") === "session=of-the-staff";
+  const missing = () => new Response("the site has no such page", { status: 404, headers: { "x-powered-by": "the site" } });
+  const handle = handoff({ host: there.host, key: KEY, walls: [{ under: "/api/v1/admin/", allow: staff, missing }] });
+  await handle(get("/"), from("203.0.113.7"));
+
+  // A stranger and a customer of the site, at a route the site has and
+  // at one it has not, however the path is spelled.
+  const seen = new Set();
+  for (const cookie of [undefined, "session=of-a-customer"]) {
+    for (const path of ["/api/v1/admin/customers", "/api/v1/admin/nothing", "/API/v1/Admin/customers", "/api/v1//admin/x", "/api/v1/admin%2Fcustomers", "/api/v1/admin"]) {
+      const answer = await handle(get(path, cookie ? { cookie } : {}), from("203.0.113.7"));
+      seen.add(`${answer.status} ${answer.headers.get("x-powered-by")} ${await answer.text()}`);
+    }
+  }
+  assert.deepEqual([...seen], ["404 the site the site has no such page"]);
+  // What only begins like the part is none of it.
+  assert.equal(await handle(get("/api/v1/administrators"), from("203.0.113.7")), null);
+
+  // The staff are the site's: nothing of their request leaves it, though
+  // the list has the path.
+  await new Promise((later) => setTimeout(later, 50));
+  const told = there.came.length;
+  assert.equal(await handle(get("/api/v1/admin/customers", { cookie: "session=of-the-staff" }), from("203.0.113.9")), null);
+  await new Promise((later) => setTimeout(later, 50));
+  assert.equal(there.came.length, told);
+  // Each caller who was kept out was passed on, so that the owner is told.
+  assert.equal(told, 12);
+  assert.ok(there.came.every((sent) => sent.headers.cookie === undefined));
+});
+
+test("only an answer of true lets a caller in, and a wall stands when nothing else does", async (t) => {
+  const there = await elsewhere(QUIET);
+  t.after(there.close);
+  // The address is down and no list ever came: the wall is the site's
+  // own and is decided all the same, at once.
+  there.state.down = true;
+  const said = { value: true };
+  const handle = handoff({
+    host: there.host,
+    key: KEY,
+    patience: 2_000,
+    walls: [{ under: "/admin", patience: 50, allow: () => (typeof said.value === "function" ? said.value() : said.value) }],
+  });
+  const began = performance.now();
+  assert.equal(await handle(get("/admin/reports"), from("203.0.113.7")), null);
+  assert.ok(performance.now() - began < 300, "a wall waited for the list");
+  for (const not_true of [
+    false,
+    1,
+    "yes",
+    undefined,
+    () => {
+      throw new Error("the sign-in is down");
+    },
+    () => new Promise(() => {}),
+  ]) {
+    said.value = not_true;
+    const answer = await handle(get("/admin/reports"), from("203.0.113.7"));
+    assert.equal(answer?.status, 404, String(not_true));
+    await answer.text();
+  }
+  // By itself, with no address to hand anything over to.
+  const keep = wall({ match: /\.js\.map$/, allow: (request) => request.headers.get("x-team") === "build" });
+  assert.equal((await keep(get("/assets/app.js.map"))).status, 404);
+  assert.equal(await keep(get("/assets/app.js.map", { "x-team": "build" })), null);
+  assert.equal(await keep(get("/assets/app.js")), null);
+  // A wall whose own answer fails still keeps the caller out.
+  const failing = wall({
+    under: "/admin",
+    allow: () => false,
+    missing: () => {
+      throw new Error("the page could not be made");
+    },
+  });
+  assert.equal((await failing(get("/admin"))).status, 404);
+  assert.throws(() => wall({ under: "/admin" }), TypeError);
+  assert.throws(() => wall({ allow: () => true }), TypeError);
+});
+
+test("a request is at the path that is the whole of it, else at the longest start of it, as the address itself has it", async (t) => {
+  // A start where nothing is answered, a longer start under it where
+  // something is, and under the site's address for a model one path
+  // that is not the model's.
+  const there = await elsewhere(
+    [
+      { path: "/api/admin/", match: "prefix", model: false, trail: false, answers: false },
+      { path: "/api/admin/exports/", match: "prefix", model: false, trail: true, answers: true },
+      { path: "/llm/", match: "prefix", model: true, trail: false, answers: true },
+      { path: "/llm/health", match: "exact", model: false, trail: false, answers: true },
+    ],
+    { "/api/admin/exports/7": { status: 200, body: "an export" }, "/llm/health": { status: 200, body: "well" } },
+  );
+  t.after(there.close);
+  const handle = handoff({ host: there.host, key: KEY });
+  // The longer start decides: what is answered there is the answer.
+  const answer = await handle(get("/api/admin/exports/7"), from("203.0.113.7"));
+  assert.equal(await answer?.text(), "an export");
+  // The whole path decides before any start: it is not the model's, so
+  // neither the key a request presents nor its body leaves the site.
+  const asked = new Request("https://www.shop.internal/llm/health", { method: "POST", headers: { authorization: "Bearer of-a-real-sign-in" }, body: "a body" });
+  await (await handle(asked, from("203.0.113.7"))).text();
+  assert.equal(there.came.at(-1).headers.authorization, undefined);
+  assert.equal(there.came.at(-1).body, "");
+});
+
+test("a path with parameters in it is read as the server behind may read it", () => {
+  for (const [spelled, read] of [
+    ["/admin;v=1/users", "/admin/users"],
+    ["/admin;/users", "/admin/users"],
+    ["/api/..;/admin/users", "/admin/users"],
+    ["/admin/users;jsessionid=1", "/admin/users"],
+    ["/admin/;x/users", "/admin/users"],
+    ["/.env;x", "/.env"],
+    ["/admin%3Bv=1/users", "/admin/users"],
+  ]) {
+    assert.equal(plain(spelled), read, spelled);
+  }
+});
+
+test("where walls overlap a caller is let in only by every one of them, in whatever order they stand", async () => {
+  const who = (request) => request.headers.get("x-role");
+  const staff = { under: "/admin", allow: (request) => ["staff", "owner"].includes(who(request)) };
+  const owner = { under: "/admin/billing", allow: (request) => who(request) === "owner" };
+  for (const walls of [[staff, owner], [owner, staff]]) {
+    const handle = handoff({ host: "http://127.0.0.1:9", key: KEY, walls });
+    assert.equal((await handle(get("/admin/billing/invoices", { "x-role": "staff" }), from("203.0.113.7")))?.status, 404);
+    assert.equal(await handle(get("/admin/billing/invoices", { "x-role": "owner" }), from("203.0.113.7")), null);
+    assert.equal(await handle(get("/admin/users", { "x-role": "staff" }), from("203.0.113.7")), null);
+    assert.equal((await handle(get("/admin/users"), from("203.0.113.7")))?.status, 404);
+  }
+});
+
+test("a pattern keeps every request it fits, whatever marks it was written with, and a wall's own answer is kept by no cache", async () => {
+  // A pattern marked to go on from where it last stopped fits only
+  // every other time it is tried.
+  const keep = wall({ match: /\.js\.map$/g, allow: () => false });
+  for (let time = 0; time < 4; time += 1) {
+    const answer = await keep(get("/assets/app.js.map"));
+    assert.equal(answer?.status, 404, `the ${time + 1}. time`);
+    assert.equal(answer.headers.get("cache-control"), "private, no-store");
+  }
+  assert.throws(() => wall({ match: "/admin", allow: () => true }), TypeError);
+});
+
+test("of a caller a wall keeps out, the owner is told the part and nothing of what was asked there", async (t) => {
+  const there = await elsewhere(QUIET);
+  t.after(there.close);
+  const handle = handoff({ host: there.host, key: KEY, walls: [{ under: "/api/v1/admin", allow: () => false }] });
+  await handle(get("/"), from("203.0.113.7"));
+  const sent = [];
+  await handle(get("/api/v1/admin/customers/jane.roe@firm.internal?reset=a-private-word", { cookie: "session=run-out" }), {
+    address: "203.0.113.7",
+    waitUntil: (going) => sent.push(going),
+  });
+  await Promise.all(sent);
+  assert.equal(there.came.length, 1);
+  assert.equal(there.came[0].url, "/api/v1/admin/");
+  assert.equal(there.came[0].headers["x-client-address"], "203.0.113.7");
+  assert.equal(there.came[0].headers.cookie, undefined);
+});
+
+test("no more than a few requests are on their way at once, and the owner's log is told how many were not sent", async (t) => {
+  const there = await elsewhere(QUIET);
+  t.after(there.close);
+  const said = [];
+  const handle = handoff({ host: there.host, key: KEY, failed: (error) => said.push(error.message), walls: [{ under: "/api/v1/admin", allow: () => false }] });
+  await handle(get("/"), from("203.0.113.7"));
+  there.state.slow = 200;
+  const sent = [];
+  for (let number = 0; number < 100; number += 1) {
+    await handle(get(`/api/v1/admin/${number}`), { address: "203.0.113.7", waitUntil: (going) => sent.push(going) });
+  }
+  await Promise.all(sent);
+  assert.equal(there.came.length, 32);
+  assert.deepEqual(said, ["68 requests were not passed on: 32 were on their way already"]);
+});

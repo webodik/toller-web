@@ -1,0 +1,410 @@
+// Hands a site's chosen paths over to be answered elsewhere.
+//
+// A site has a few paths that nothing of the site asks for. A request
+// for one of them is passed to the address the site's owner was given,
+// and what comes back is the answer. Every other request is the site's:
+// `handle` returns nothing for it, and takes no time over it.
+//
+// Which paths those are is asked for at that address, with the site's
+// key, when the first request comes and again every minute, away from
+// any request. So a path that is added or taken away is one here within
+// that minute, and nothing is put into the site again. When the address
+// does not answer, the last list it gave is kept; when it has given none
+// yet, every request is the site's.
+//
+// What leaves the site with a request that is passed on: its method,
+// its path and query, the visitor's address and browser name, what the
+// visitor says of the copy of a file it holds, and the site's key. No
+// cookie, no authorization and no body, with one exception: under the
+// site's own address for a model, the key a request presents and its
+// body go along, since nothing of the site asks for anything there.
+//
+// A path may be one where nothing is answered elsewhere: the site
+// itself answers it, as any path it does not have. A request for such a
+// path is passed on without being waited for. Waiting would make the
+// site's answer there later than its answer for any other path it does
+// not have, and the delay would say which paths those are. Nothing a
+// request carries changes that: whoever read this file can ask for no
+// delay.
+//
+// A wall keeps part of a site from whoever the site does not let in
+// (`wall`, below). It is decided here, by the site's own function, and
+// depends on nothing elsewhere.
+
+const LIST_PATH = "/_edge/v1/paths";
+// An owner's check of the hand-off asks a path with a word in this
+// parameter. Nothing here knows such a request from any other: it is
+// passed on as any is, and the check asks afterwards, at the address,
+// what was told there.
+const CHECK_PARAMETER = "check";
+// How many requests may be on their way at once without being waited for.
+const MOST_GOING = 32;
+
+const KEY_HEADER = "x-site-key";
+const ADDRESS_HEADER = "x-client-address";
+// What a visitor says of the copy of a file it holds, or of the part of
+// one it wants: a file there is answered to that as any file is.
+const OF_A_COPY = ["if-none-match", "if-modified-since", "range", "if-range"];
+
+// A path as the most forgiving server would read it: escapes decoded, a
+// backslash or a doubled slash as one slash, what follows a semicolon
+// in a part left out, dots resolved, in lower case. Some servers take
+// what follows a semicolon for parameters of the part and find the
+// route without them.
+export function plain(path) {
+  const bytes = [];
+  for (let at = 0; at < path.length; at += 1) {
+    const escaped = path[at] === "%" && /^[0-9a-f]{2}$/i.test(path.slice(at + 1, at + 3));
+    bytes.push(escaped ? parseInt(path.slice(at + 1, at + 3), 16) : path.charCodeAt(at) & 0xff);
+    if (escaped) at += 2;
+  }
+  const merged = new TextDecoder()
+    .decode(new Uint8Array(bytes))
+    .replace(/\\/g, "/")
+    .replace(/\/+/g, "/")
+    .replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  const kept = [];
+  let slash = merged.endsWith("/");
+  for (const whole of merged.split("/")) {
+    const piece = whole.split(";")[0];
+    if (piece === "") continue;
+    if (piece === "." || piece === "..") {
+      if (piece === "..") kept.pop();
+      slash = true;
+    } else {
+      kept.push(piece);
+      slash = merged.endsWith("/");
+    }
+  }
+  return "/" + kept.join("/") + (kept.length > 0 && slash ? "/" : "");
+}
+
+// The visitor's address as the header says that whatever stands before
+// the site's server writes: the last of a list. A proxy adds the address
+// it saw at the end, and everything before that is what the client
+// itself sent and is not believed.
+function named(request, header) {
+  const said = request.headers.get(header)?.split(",").at(-1).trim();
+  return said || null;
+}
+
+// The list as it is compared with requests. Of each path it keeps what
+// kind it is: the site's address for a model, one where something is
+// answered, or one where nothing is. Unless the list says that nothing
+// is answered, the answer is waited for.
+function sorted(paths) {
+  const list = { whole: new Map(), under: [] };
+  for (const entry of paths) {
+    if (typeof entry?.path !== "string" || !entry.path.startsWith("/")) continue;
+    const found = { start: entry.path, kind: entry.model ? "model" : entry.answers !== false ? "answered" : "quiet" };
+    if (entry.model || entry.match === "prefix") list.under.push(found);
+    else list.whole.set(entry.path, found);
+  }
+  // The longest start first: `listed` takes the first that fits.
+  list.under.sort((one, other) => other.start.length - one.start.length);
+  return list;
+}
+
+// Which of the list's paths a request is at: the one that is the whole
+// of its path, else the longest that is a start of it, or none. That is
+// the address's own rule, so both read a request alike. Under the
+// site's address for a model a request leaves with the key it presents
+// and its body, so it matters that no shorter start decides.
+function listed(list, path) {
+  return list.whole.get(path) ?? list.under.find((entry) => path.startsWith(entry.start)) ?? null;
+}
+
+// A bare answer that nothing is there. No cache between may keep it: it
+// would be given to whoever asks next, the staff among them.
+const NOTHING_THERE = () =>
+  new Response("Not Found\n", {
+    status: 404,
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store" },
+  });
+
+// One wall, as requests are compared with it.
+//
+//   under     the start of the part that is kept: the path itself and
+//             everything below it, however a request spells it
+//   match     or a pattern for the paths that are kept, tried on the
+//             path in its plain form, from its start each time
+//   allow     the site's own decision: given the request, it answers
+//             true for a caller who is let in. Anything else, an error
+//             and an answer that does not come in `patience`
+//             milliseconds all mean that the caller is not
+//   missing   what the site answers for a path it does not have: given
+//             the request, it returns that answer. Left out, a bare 404
+//             is answered, which may differ from the site's own and so
+//             show that something is kept here, though not what
+function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000 }) {
+  if (typeof allow !== "function") throw new TypeError("a wall needs the site's own decision of who is let in");
+  if ((under === undefined) === (match === undefined)) {
+    throw new TypeError("a wall keeps what is under a path, or what fits a pattern");
+  }
+  if (match !== undefined && !(match instanceof RegExp)) throw new TypeError("a wall's pattern is a regular expression");
+  const base = under === undefined ? null : plain(under).replace(/\/$/, "");
+  // A pattern marked to go on from where it last stopped would fit only
+  // some of the times it is tried: it is tried without those marks.
+  const pattern = match && new RegExp(match.source, match.flags.replace(/[gy]/g, ""));
+  return {
+    covers: (path) => (base === null ? pattern.test(path) : path === base || path.startsWith(base + "/")),
+    async allows(request, told) {
+      let waiting;
+      try {
+        const late = new Promise((done) => {
+          waiting = setTimeout(done, patience, false);
+        });
+        return (await Promise.race([allow(request, told), late])) === true;
+      } catch {
+        return false;
+      } finally {
+        clearTimeout(waiting);
+      }
+    },
+    // The answer for a caller who is kept out. Whatever goes wrong in
+    // making it, the caller is still kept out.
+    async refuse(request, told) {
+      try {
+        return (await missing(request, told)) ?? NOTHING_THERE();
+      } catch {
+        return NOTHING_THERE();
+      }
+    },
+  };
+}
+
+// Keeps part of a site from whoever the site does not let in.
+//
+// Before the site looks a route up, its own `allow` says whether the
+// caller is let in. Whoever is not gets, for every path of the part,
+// what the site answers for a path it does not have: a route that is
+// there and one that is not are answered alike, so that nothing says
+// which the site has. Whoever is let in goes on to the site, where its
+// own permissions still decide.
+//
+// Returns `keep(request, told)`: the answer for a caller who is kept
+// out, or nothing when the request is the site's to answer.
+export function wall(settings) {
+  const kept = walled(settings);
+  return async function keep(request, told = {}) {
+    if (!kept.covers(plain(new URL(request.url).pathname))) return null;
+    return (await kept.allows(request, told)) ? null : kept.refuse(request, told);
+  };
+}
+
+// Makes the hand-off of one site.
+//
+//   host      the address the site's owner was given
+//   key       the site's key for handing over
+//   visitor   the name of the header in which whatever stands before the
+//             server names the visitor's address, such as
+//             `x-forwarded-for`. Name only a header that it writes itself
+//             whatever a client sent: any other is the client's to forge.
+//             Left out, the caller says who the visitor is
+//   fetch     how to ask it (the platform's own, when left out)
+//   every     milliseconds after which the list is asked for again
+//   patience  milliseconds a request waits for an answer there, and the
+//             first request for the first list
+//   rest      milliseconds after an answer failed or did not come in
+//             which nothing is passed on: every request is the site's,
+//             at once. Without it each request for one of the paths
+//             would wait out its patience while the address is down,
+//             and the waits would say which paths those are
+//   failed    told of what went wrong, for the owner's log; nothing a
+//             visitor is sent says so
+//   walls     parts of the site that are kept from whoever the site
+//             does not let in, each as `wall` takes it. Where two cover
+//             a path, a caller is let in only by both. A caller who is
+//             kept out is answered here, and the owner is told when the
+//             list has the path: of the part, and of nothing that was
+//             asked there, since a path or a query of the site's own
+//             may hold what is private. A caller who is let in is the
+//             site's, and nothing of the request leaves
+//
+// Returns `handle(request, told)`: the answer to a request for one of
+// the paths, or nothing when the request is the site's to answer. A
+// request that names no visitor is passed nowhere.
+// `told.address` names the visitor's address where no header does, and
+// `told.body` gives the request's body where the request itself holds
+// none: it is called only for a request whose body goes along.
+// `told.waitUntil`, where the platform has one, is given what was sent
+// without being waited for, so that it is not cut off when the answer
+// has gone out.
+export function handoff({ host, key, visitor, fetch = globalThis.fetch, every = 60_000, patience = 3_000, rest = 10_000, failed = () => {}, walls = [] }) {
+  if (!host || !key) throw new TypeError("the hand-off needs the address it was given and the site's key");
+  const base = host.replace(/\/+$/, "");
+  const kept = walls.map(walled);
+  let list = null;
+  let asked = -Infinity;
+  let asking = null;
+  let waited = false;
+  let resting = -Infinity;
+
+  async function ask() {
+    const answer = await fetch(base + LIST_PATH, {
+      headers: { [KEY_HEADER]: key },
+      redirect: "manual",
+      signal: AbortSignal.timeout(patience),
+    });
+    if (answer.status !== 200) {
+      await answer.body?.cancel();
+      throw new Error(`the list of paths was answered ${answer.status}`);
+    }
+    const told = await answer.json();
+    if (!Array.isArray(told?.paths)) throw new Error("what was answered is no list of paths");
+    list = sorted(told.paths);
+  }
+
+  // Asks for the list unless it is being asked for. It never throws:
+  // the list that was there stays.
+  function refresh() {
+    asked = Date.now();
+    asking ??= ask()
+      .catch((error) => failed(error))
+      .finally(() => {
+        asking = null;
+      });
+    return asking;
+  }
+
+  // Passes a request on and gives back what was answered there, or
+  // nothing when it is the site's to answer: what is not there, what
+  // failed there and what did not come.
+  async function pass(request, url, address, model, told) {
+    const headers = {
+      [KEY_HEADER]: key,
+      [ADDRESS_HEADER]: address,
+      "user-agent": request.headers.get("user-agent") ?? "",
+    };
+    try {
+      if (model) {
+        // What is asked at the site's address for a model leaves with
+        // its method, the key it presents and its body, and is answered
+        // with whatever comes back.
+        for (const name of ["authorization", "content-type"]) {
+          const value = request.headers.get(name);
+          if (value !== null) headers[name] = value;
+        }
+        const body = ["GET", "HEAD"].includes(request.method) ? undefined : (told.body?.() ?? request.body);
+        return await fetch(base + url.pathname + url.search, {
+          method: request.method,
+          headers,
+          body,
+          ...(body ? { duplex: "half" } : {}),
+          redirect: "manual",
+          signal: AbortSignal.timeout(Math.max(patience, 60_000)),
+        });
+      }
+      for (const name of OF_A_COPY) {
+        const value = request.headers.get(name);
+        if (value !== null) headers[name] = value;
+      }
+      const answer = await fetch(base + url.pathname + url.search, {
+        method: request.method,
+        headers,
+        redirect: "manual",
+        // A slow answer holds no visitor for long.
+        signal: AbortSignal.timeout(patience),
+      });
+      // What is not there, and what failed there, is the site's to
+      // answer, as any path it does not have. Everything else is the
+      // answer.
+      if (answer.status !== 404 && answer.status < 500) return answer;
+      await answer.body?.cancel();
+      if (answer.status >= 500) resting = Date.now() + rest;
+    } catch (error) {
+      // An answer that fails or does not come is no answer.
+      resting = Date.now() + rest;
+      failed(error);
+    }
+    return null;
+  }
+
+  // Passes a request on without waiting for what is answered there, and
+  // lets go of the answer. No more than a few are on their way at once:
+  // whoever sends requests by the thousand costs the site no more than
+  // that, and the owner's log is told how many were not sent.
+  let going = 0;
+  let not_sent = 0;
+  function tell(request, url, address, told) {
+    if (going >= MOST_GOING) {
+      not_sent += 1;
+      return;
+    }
+    going += 1;
+    const sent = pass(request, url, address, false, told)
+      .then((answer) => answer?.body?.cancel())
+      .finally(() => {
+        going -= 1;
+        if (going === 0 && not_sent > 0) {
+          failed(new Error(`${not_sent} requests were not passed on: ${MOST_GOING} were on their way already`));
+          not_sent = 0;
+        }
+      });
+    told.waitUntil?.(sent);
+  }
+
+  // Tells the owner of a caller a wall kept out: that somebody asked in
+  // the part, at the part's own path in the list, with no word of what
+  // was asked there. A path or a query of the site's own may hold what
+  // is private, as an address or a word to reset a password by. The
+  // word of an owner's check alone goes along, so that the owner's own
+  // check of the part is known for one where it is told.
+  function tell_of_the_part(request, found, address, told) {
+    const part = new URL(found.start, request.url);
+    const word = new URL(request.url).searchParams.get(CHECK_PARAMETER);
+    if (word !== null) part.searchParams.set(CHECK_PARAMETER, word);
+    tell(new Request(part, { headers: { "user-agent": request.headers.get("user-agent") ?? "" } }), part, address, told);
+  }
+
+  async function handle(request, told = {}) {
+    const url = new URL(request.url);
+    const path = plain(url.pathname);
+    // A wall is decided before anything else, and by the site alone: it
+    // stands whether or not the list has come and the address answers.
+    // Where more than one covers the path, the caller is let in only by
+    // every one of them, whatever order they were given in.
+    let wall = null;
+    for (const one of kept) {
+      if (one.covers(path) && !(await one.allows(request, told))) {
+        wall = one;
+        break;
+      }
+    }
+    const walled_in = wall === null && kept.some((one) => one.covers(path));
+    if (walled_in) return null;
+    if (list === null && !waited && !wall) {
+      // The first request waits a moment for the first list, and no
+      // other request ever waits for one.
+      waited = true;
+      await Promise.race([refresh(), new Promise((done) => setTimeout(done, Math.min(patience, 500)))]);
+    } else if (Date.now() - asked >= every) {
+      refresh();
+    }
+    const found = list === null || Date.now() < resting ? null : listed(list, path);
+    const address = told.address ?? (visitor ? named(request, visitor) : null);
+    if (wall) {
+      // The caller is kept out, and is answered here. The owner is told
+      // of it where the list has the path: at once, or when the first
+      // list has come, which the caller does not wait for.
+      if (address && found !== null) tell_of_the_part(request, found, address, told);
+      else if (address && list === null) {
+        const once_listed = refresh().then(() => {
+          const then = list !== null && Date.now() >= resting ? listed(list, path) : null;
+          if (then !== null) tell_of_the_part(request, then, address, told);
+        });
+        told.waitUntil?.(once_listed);
+      }
+      return wall.refuse(request, told);
+    }
+    if (found === null || !address) return null;
+    if (found.kind === "quiet") {
+      // Nothing is answered there but by the site: it is not waited for.
+      tell(request, url, address, told);
+      return null;
+    }
+    return pass(request, url, address, found.kind === "model", told);
+  }
+
+  return handle;
+}

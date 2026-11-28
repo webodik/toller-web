@@ -1,0 +1,41 @@
+{
+  "name": "site-paths",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "description": "For a site's own server: checks from outside whether a deployment gives away which routes a private part has, keeps such a part from whoever the site does not let in, and hands chosen paths over to be answered elsewhere.",
+  "keywords": [
+    "security",
+    "middleware",
+    "access-control",
+    "enumeration",
+    "reconnaissance",
+    "express",
+    "hono",
+    "nextjs"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/webodik/toller-web.git"
+  },
+  "bugs": "https://github.com/webodik/toller-web/issues",
+  "homepage": "https://github.com/webodik/toller-web#readme",
+  "type": "module",
+  "exports": {
+    ".": "./src/handoff.js",
+    "./node": "./src/node.js",
+    "./check": "./src/check.js"
+  },
+  "bin": {
+    "site-paths-check": "bin/check.js"
+  },
+  "files": [
+    "src",
+    "bin"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/handoff.test.js test/node.test.js test/check.test.js"
+  }
+}
