@@ -20,11 +20,10 @@ No dependencies. Apache-2.0.
 
 ```ruby
 # Gemfile
-gem "site_paths", git: "https://github.com/webodik/toller-web"
+gem "site_paths"
 ```
 
-Ruby 3.3 or later. It is not at RubyGems yet, so it is installed from
-this repository.
+Ruby 3.3 or later.
 
 ## Quick start
 

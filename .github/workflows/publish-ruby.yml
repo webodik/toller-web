@@ -81,4 +81,9 @@ jobs:
         with:
           ruby-version: "3.4"
       - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+        with:
+          # The account at RubyGems that is to own the gem, by its
+          # number there: RubyGems asks it of a publisher that was named
+          # before the gem was.
+          owner: "257085"
       - run: gem push site_paths-*.gem
