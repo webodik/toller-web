@@ -80,6 +80,37 @@ jobs:
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: "3.4"
+      # For as long as RubyGems refuses the push without saying why:
+      # what this workflow shows RubyGems of itself, and what RubyGems
+      # answers. Nothing that lets anybody push is written out.
+      - name: What RubyGems is shown, and what it answers
+        run: |
+          shown() {
+            curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=rubygems.org" \
+              | python3 -c 'import json, sys; print(json.load(sys.stdin)["value"])'
+          }
+          token="$(shown)"
+          echo "::add-mask::$token"
+          python3 - "$token" <<'PY'
+          import base64, json, sys
+          head, body, _ = sys.argv[1].split(".")
+          read = lambda part: json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+          print("kid:", read(head).get("kid"))
+          claims = read(body)
+          for name in ("iss", "aud", "sub", "repository", "repository_owner", "repository_owner_id", "job_workflow_ref", "ref", "sha", "environment"):
+              print(f"{name}: {claims.get(name)}")
+          PY
+          asked() {
+            status="$(curl -sS -o "$RUNNER_TEMP/answer" -w '%{http_code}' -X POST https://rubygems.org/api/v1/oidc/trusted_publisher/exchange_token \
+              -H 'content-type: application/json' -H 'accept: application/json' -d "$1")"
+            echo "RubyGems answered $status $2"
+            if [ "$status" != "201" ]; then head -c 400 "$RUNNER_TEMP/answer"; echo; fi
+            rm -f "$RUNNER_TEMP/answer"
+          }
+          asked "{\"jwt\": \"$token\", \"owner\": \"257085\"}" "with the account that is to own the gem"
+          token="$(shown)"
+          echo "::add-mask::$token"
+          asked "{\"jwt\": \"$token\"}" "with no account named"
       - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
         with:
           # The account at RubyGems that is to own the gem, by its
