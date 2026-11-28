@@ -162,7 +162,7 @@
       ]
     },
     {
-      "why": "A letter beyond ASCII is the same letter written out and escaped. Only the letters A to Z are made small. Bytes that are no letter read as the mark for one.",
+      "why": "A letter beyond ASCII is the same letter written out and escaped. Only the letters A to Z are made small. Bytes that are no letter read as the mark for one: one mark for each run of bytes that begins a letter and does not end it, and one for each byte that begins none.",
       "cases": [
         [
           "/büro/akten",
@@ -203,6 +203,30 @@
         [
           "/%FFadmin",
           "/�admin"
+        ],
+        [
+          "/%FF%FFadmin",
+          "/��admin"
+        ],
+        [
+          "/%E2%82x",
+          "/�x"
+        ],
+        [
+          "/x%F0%9F%93",
+          "/x�"
+        ],
+        [
+          "/%C0%AFadmin",
+          "/��admin"
+        ],
+        [
+          "/%ED%A0%80x",
+          "/���x"
+        ],
+        [
+          "/%E2%82%E2%82%ACx",
+          "/�€x"
         ]
       ]
     }

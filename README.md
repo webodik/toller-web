@@ -24,7 +24,7 @@ alike, there or not, for whoever your own code does not let in:
 | Language | Package | For |
 | --- | --- | --- |
 | JavaScript and TypeScript | [`js`](js): `npm install site-paths` | Express, Hono, Next.js, anything on `Request` and `Response`. It holds the check as well |
-| Python | [`python`](python) | FastAPI and Starlette, Flask, Django |
+| Python | [`python`](python): `pip install site-paths` | FastAPI and Starlette, Flask, Django |
 
 Every wall reads a path by the same two lists, in [`vectors`](vectors):
 how a path reads however it is spelled, and which paths a wall keeps.

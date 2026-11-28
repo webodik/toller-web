@@ -18,11 +18,10 @@ No dependencies. Typed. Apache-2.0.
 ## Install
 
 ```sh
-pip install "site-paths @ git+https://github.com/webodik/toller-web#subdirectory=python"
+pip install site-paths
 ```
 
-Python 3.11 or later. It is not at PyPI yet, so it is installed from
-this repository.
+Python 3.11 or later.
 
 ## Quick start
 
