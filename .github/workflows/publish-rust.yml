@@ -1,0 +1,85 @@
+# Publishes a version of the Rust package to crates.io when its tag is
+# pushed, such as `rs-v0.1.1`.
+#
+# The package is tried first: the tag has to be the version it names,
+# its tests have to pass, and the package as it would be published has
+# to hold the files that were tried and no other, and pass its own
+# tests away from the repository. The upload then waits for a
+# maintainer to approve it at GitHub (the environment `crates-io`), and
+# crates.io knows who publishes by the token GitHub gives this workflow
+# (a trusted publisher), so the repository holds no secret of
+# crates.io's.
+#
+# The first version, 0.1.0, was published with its owner's own token:
+# crates.io gives a workflow a token only for a crate that is there.
+name: publish-rust
+
+on:
+  push:
+    tags: ["rs-v*"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  build:
+    name: Try the package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # rustup is on the runner.
+      - run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      # The check is the one in this repository, which Node.js runs.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: The tag is the version the package names
+        run: test "rs-v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$GITHUB_REF_NAME"
+      - run: cargo test --all-features -- --include-ignored
+        env:
+          SITE_PATHS_CHECK: node ../js/bin/check.js
+      - name: The package holds the package's files, each as it was tried, and no other
+        run: |
+          cargo package --all-features
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf target/package/site-paths-*.crate -C "$RUNNER_TEMP/unpacked" --strip-components=1
+          cd "$RUNNER_TEMP/unpacked"
+          # The same names both ways: none missing and none beside.
+          # What cargo writes into a package itself is no file of the
+          # repository's.
+          diff <(find . -type f | sed 's|^\./||' | grep -vxE '\.cargo_vcs_info\.json|Cargo\.lock|Cargo\.toml|Cargo\.toml\.orig' | sort) <(git -C "$GITHUB_WORKSPACE/rust" ls-files src README.md LICENSE | sort)
+          find src README.md LICENSE -type f | while read -r held; do cmp "$held" "$GITHUB_WORKSPACE/rust/$held"; done
+          cmp Cargo.toml.orig "$GITHUB_WORKSPACE/rust/Cargo.toml"
+      - name: The package passes its own tests away from the repository
+        working-directory: ${{ runner.temp }}/unpacked
+        run: cargo test --all-features
+
+  publish:
+    name: Publish to crates.io
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/site-paths
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      # cargo makes the package anew from the commit that was tried,
+      # and builds it before it uploads it.
+      - run: cargo publish --all-features
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
