@@ -116,7 +116,8 @@ is our own lab and a few reviews.
   Vercel or Cloudflare, an application that is an API only, a framework
   that is not in the table above.
 
-Issues and pull requests are welcome.
+Issues and pull requests are welcome: [CONTRIBUTING.md](CONTRIBUTING.md)
+says how a change gets in.
 
 ## License
 
