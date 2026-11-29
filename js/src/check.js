@@ -60,32 +60,22 @@
 // thousands of times may still measure; and what a caller could learn
 // from anything it did not fetch.
 
+import { CERTAIN, MILLISECONDS_APART, SHARES_APART, apart, can_lie_apart, digest, headers_of, made_for_each_answer, made_up, median, shares_apart, value_of } from "./measure.js";
 import { without_slashes_at_the_end } from "./shared.js";
 
-const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+// What a route that anybody may call tells by its answers is asked
+// beside this, of the same deployment.
+export { alike, typed } from "./answers.js";
+
 // What a site gives to whoever asks, beside its pages: what it tells
 // crawlers, and where frameworks publish the list of an interface's
 // routes unless they are told not to.
 const PUBLISHED = ["/robots.txt", "/sitemap.xml", "/openapi.json", "/swagger.json", "/v3/api-docs"];
-// How far the shares of the answers to two groups of paths may lie
-// apart before the answers tell the groups apart: half the summed
-// difference of the shares, where nought is alike and one is nothing in
-// common.
-const SHARES_APART = 0.25;
-// And how far apart two names the part does not have must be answered,
-// by the same measure, for what differs to be the path's own doing.
+// How far apart two names the part does not have must be answered, by
+// the measure of the shares of answers, for what differs to be the
+// path's own doing.
 const OF_THE_PATH = 0.9;
-// A difference in time counts when it is one that chance gives less
-// than once in a thousand runs and is more than this many milliseconds.
-const CERTAIN = 3.29;
-const MILLISECONDS_APART = 0.2;
 const MOST_SCRIPTS = 20;
-
-function made_up(length = 9) {
-  let word = "";
-  for (let at = 0; at < length; at += 1) word += LETTERS[Math.floor(Math.random() * LETTERS.length)];
-  return word;
-}
 
 // A name the part does not have, in the shape of one it has: as deep,
 // and with the same ending.
@@ -110,55 +100,6 @@ function header_of(line, what) {
   const at = line.indexOf(":");
   if (at < 1) throw new TypeError(`what ${what} sends is one header line, a name, a colon and a value`);
   return [line.slice(0, at).trim().toLowerCase(), line.slice(at + 1).trim()];
-}
-
-async function digest(bytes) {
-  const hash = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-// Whether what a header says is a number and nothing else.
-function is_a_number(value) {
-  return value !== undefined && value.trim() !== "" && Number.isFinite(Number(value));
-}
-
-function median(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-}
-
-// How surely the values of one group lie above or below those of
-// another: the rank-sum of the two, as a number of standard deviations
-// from what chance gives.
-function apart(one, other) {
-  const ranked = [...one.map((value) => [value, 0]), ...other.map((value) => [value, 1])].sort((a, b) => a[0] - b[0]);
-  let sum = 0;
-  for (let at = 0; at < ranked.length; ) {
-    let end = at;
-    while (end < ranked.length && ranked[end][0] === ranked[at][0]) end += 1;
-    const rank = (at + 1 + end) / 2;
-    for (let tied = at; tied < end; tied += 1) if (ranked[tied][1] === 0) sum += rank;
-    at = end;
-  }
-  const [n, m] = [one.length, other.length];
-  const expected = (n * (n + m + 1)) / 2;
-  const spread = Math.sqrt((n * m * (n + m + 1)) / 12);
-  return spread === 0 ? 0 : (sum - expected) / spread;
-}
-
-// Half the summed difference between the shares that each answer has
-// among two groups of answers.
-function shares_apart(one, other) {
-  const count = (answers) => {
-    const counted = new Map();
-    for (const answer of answers) counted.set(answer, (counted.get(answer) ?? 0) + 1 / answers.length);
-    return counted;
-  };
-  const [a, b] = [count(one), count(other)];
-  let sum = 0;
-  for (const answer of new Set([...a.keys(), ...b.keys()])) sum += Math.abs((a.get(answer) ?? 0) - (b.get(answer) ?? 0));
-  return sum / 2;
 }
 
 export async function check({
@@ -210,7 +151,7 @@ export async function check({
   }
   const dropped = new Set(ignore.map((name) => name.toLowerCase()));
 
-  // How many letters of each path's answer to GET are the path itself,
+  // How many bytes of each path's answer to GET are the path itself,
   // said back: by so much the length an answer states is the path's.
   const said_back = new Map();
   // One request: what was answered first, with nothing followed, and
@@ -223,10 +164,13 @@ export async function check({
     const took = performance.now() - began;
     const text = new TextDecoder().decode(bytes);
     const without = text.replaceAll(path, "");
-    if (method === "GET") said_back.set(path, text.length - without.length);
-    const body = `${without.length} letters ${await digest(new TextEncoder().encode(without))}`;
+    const rest = new TextEncoder().encode(without);
+    // A letter may be more bytes than one, and an answer states its
+    // length in bytes.
+    if (method === "GET") said_back.set(path, new TextEncoder().encode(text).byteLength - rest.byteLength);
+    const body = `${without.length} letters ${await digest(rest)}`;
     const shown = shows[path] === undefined ? undefined : text.includes(shows[path]);
-    return { path, status: answer.status, headers: [...answer.headers], body, took, shown };
+    return { path, status: answer.status, headers: headers_of(answer, dropped), body, took, shown };
   }
 
   say("note", `${base}: what is under ${under}, asked ${rounds} times a path`);
@@ -316,37 +260,11 @@ export async function check({
       for (const path of order) seen.get(path).push(await ask(path, header));
     }
     const all = [...seen.values()];
-    const value_of = (name) => (answer) => answer.headers.find(([n]) => n === name)?.[1];
-    // A header that holds a number which is made for each answer, as
-    // the time a framework says an answer took, is no text to compare.
-    // Among many answers the same number comes again and again, and of
-    // two handfuls of them each has its own share of every one, so
-    // that the more often a site was asked, the surer a route seemed
-    // told. Such a header is compared as time is, below: by whether
-    // its numbers at a route lie above or below those at the names
-    // beside it. How long an answer is, is no such number.
-    const numbers = new Set();
-    for (const [name] of all[0][0].headers) {
-      const made_for_each = (answers) => {
-        const values = answers.map(value_of(name));
-        return values.every(is_a_number) && new Set(values).size > 1;
-      };
-      if (!dropped.has(name) && name !== "content-length" && all.every(made_for_each)) numbers.add(name);
-    }
+    // A header that holds a number made for each answer is compared as
+    // time is, below, and one whose value is another with nearly every
+    // answer is left out: each is said.
+    const { numbers, always_new } = made_for_each_answer(all, dropped);
     if (numbers.size > 0) say("note", `compared as numbers, since each is made for its answer: ${[...numbers].join(", ")}`);
-    // A header whose value is another with nearly every answer, and no
-    // number, says nothing of the path that so few answers could show:
-    // it is left out, and said to be. Such is a name that is made for
-    // each answer. Of fewer than four answers to a path, only every one
-    // being another says so.
-    const always_new = new Set();
-    for (const [name] of all[0][0].headers) {
-      const nearly_each_time = (answers) => {
-        const values = new Set(answers.map(value_of(name))).size;
-        return values === answers.length || (answers.length >= 4 && values > answers.length / 2);
-      };
-      if (!dropped.has(name) && !numbers.has(name) && all.every(nearly_each_time)) always_new.add(name);
-    }
     if (always_new.size > 0) say("note", `left out of what is compared, since nearly every answer has another: ${[...always_new].join(", ")}`);
     // What an answer is compared by: its status, its body and each of
     // its headers, the length it states without the path said back.
@@ -412,6 +330,29 @@ export async function check({
       if (cached) warn_once(`to ${who} an answer says that a cache between may keep it (cache-control: ${cached}): it would be given to whoever asks next`);
     }
 
+    // Of few answers no difference in a number or in time shows,
+    // however large: the surest that so many can lie apart is less sure
+    // than what counts. Whether so many can show one is asked of each
+    // route by itself, since it is held against the names beside it,
+    // and one route may have fewer of those than another. A route of
+    // too few is compared in neither, and that is said: to say that
+    // nothing told would be to say what was not looked for.
+    const shows_at = (at, answers = rounds) => can_lie_apart(answers, siblings[at].length * answers);
+    const too_few = [...has.keys()].filter((at) => !shows_at(at));
+    function not_compared(what) {
+      const by_need = new Map();
+      for (const at of too_few) {
+        let enough = rounds;
+        while (!shows_at(at, enough)) enough += 1;
+        by_need.set(enough, [...(by_need.get(enough) ?? []), has[at]]);
+      }
+      for (const [enough, routes] of by_need) {
+        const where = routes.length === has.length ? "" : ` at ${routes.join(", ")}`;
+        say("warn", `to ${who} ${what} not compared${where}: of ${rounds} answers a path no difference can show, and of ${enough} it can`);
+      }
+    }
+    if (too_few.length > 0 && numbers.size > 0) not_compared(`the numbers in ${[...numbers].join(", ")} are`);
+
     // Each route against the two names beside it. Taken together, one
     // route among many that tells would be lost among those that do not.
     let alike = true;
@@ -421,7 +362,7 @@ export async function check({
         alike = false;
         say("fail", `to ${who} the answers tell that ${route} is there: ${told_by(there, beside_it)}`);
       }
-      for (const name of numbers) {
+      for (const name of shows_at(at) ? numbers : []) {
         const of_it = (answers) => answers.map((one) => Number(value_of(name)(one)));
         const lie = apart(of_it(there), of_it(beside_it));
         if (Math.abs(lie) <= CERTAIN) continue;
@@ -443,11 +384,13 @@ export async function check({
     }
     if (alike) say("pass", `to ${who} a route that is there and one that is not are answered alike (${has.length} of them, ${rounds} answers of each)`);
 
-    if (timing !== "off") {
+    if (timing !== "off" && too_few.length > 0) not_compared("the time of an answer is");
+    if (timing !== "off" && too_few.length < has.length) {
       let told = false;
       let widest = 0;
       let unseen = MILLISECONDS_APART;
       for (const [at, route] of has.entries()) {
+        if (!shows_at(at)) continue;
         const [there, beside_it] = [seen.get(route), siblings[at].flatMap((path) => seen.get(path))].map((answers) => answers.map((one) => one.took));
         const [fast, slow] = [median(there), median(beside_it)];
         widest = Math.max(widest, Math.abs(fast - slow));

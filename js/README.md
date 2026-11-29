@@ -13,7 +13,7 @@ what they try next is built on it.
 
 | | What it does | What it needs |
 | --- | --- | --- |
-| [The check](#the-check) | Asks a deployment from outside whether its answers give away which routes a private part has | The deployment's address. The site can be written in anything |
+| [The check](#the-check) | Asks a deployment from outside whether its answers give away which routes a private part has, and [what its routes for everybody give away](#routes-for-everybody) | The deployment's address. The site can be written in anything |
 | [The wall](#the-wall) | In your server, answers every path of a private part alike, there or not, for whoever your own code does not let in | Node.js, or a server on `Request` and `Response` |
 | [The hand-off](#being-told) | Tells you who came asking | An account at Toller, which is not open to everybody yet |
 
@@ -149,7 +149,7 @@ it keeps out, and with `null` for a request that is the site's.
 | --- | --- |
 | `under` | The start of the part: the path itself and everything below it. `/` is the whole site |
 | `match` | In place of `under`: a pattern for the paths to keep, such as `/\.js\.map$/`. It is tried in either case, as a path is read. It is not cut short: a pattern that can take long on a long path is yours to avoid |
-| `allow` | Your decision. Only `true` lets a caller in: anything else, an error, or no answer in three seconds keeps the caller out |
+| `allow` | Your decision. Only `true` lets a caller in: anything else, or an error, keeps the caller out. So does a decision that is awaited and does not come in three seconds; one that is made without waiting is taken when it is made, however long that was |
 | `missing` | What your site answers for a path it does not have. Left out, and where it fails or (with `wall`) returns what is no `Response`, a bare `404` is answered |
 | `failed` | Told of what went wrong in `allow` or `missing`, so that a mistake there does not keep your staff out unseen. Left out, it is written with `console.error` |
 
@@ -240,9 +240,23 @@ of its own: a rule that is wrong is wrong here too.
   differ: a stranger is then answered by your route at a number no
   order has, and by the wall at an order.
 - **It asks your store at every request for a record,** let in or not.
-  Ask for the record and its owner in one question, so that an order
+  Ask whether this caller has a record of that number, in one question
+  over an index of both, and not whose the record is: then an order
   that is another's and a number no order has go the same way through
-  the store. The check measures whether the time tells.
+  the store. Asked whose it is, PostgreSQL answered another's order
+  three millionths of a second later, which showed in forty thousand
+  answers of each; asked the first way, nothing showed
+  ([measured](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md#a-record-that-belongs-to-somebody)).
+  The check sees a fifth of a millisecond.
+- **A rule that is late is a no.** A rule that is awaited and has not
+  answered in three seconds keeps the caller out, the record's owner
+  among them: while your store is slow, an owner is answered as for a
+  record that is not there. In our lab an attacker's slow statements
+  held a store for up to nine seconds at a time, and twelve of thirty
+  asks by owners for their own orders were answered so. What stopped
+  it there was the store: a connection of its own for the route the
+  statements came through, and a limit of time for a statement
+  ([what a route for everybody may read](https://github.com/webodik/toller-web/tree/main/reader)).
 - **Whoever is signed out is answered as for a record that is not
   there,** and is not sent to sign in: an answer that says "sign in"
   at an order's address says that the order is there.
@@ -260,7 +274,7 @@ WALL_STAFF="cookie: session=…" WALL_CUSTOMER="cookie: session=…" \
 ```
 
 That is the check as your project has it installed. Where the site is
-no JavaScript project, `npx -p site-paths@0.1.9 site-paths-check` runs
+no JavaScript project, `npx -p site-paths@0.1.10 site-paths-check` runs
 it: name the version, so that what is given a session is a version you
 chose and not whichever is the newest that day. Without `-p
 site-paths` npm is asked for a package named as the command is, which
@@ -282,7 +296,7 @@ in any language.
 | `--has-not` | A name in it that is not there, to hold the routes of its folder against in place of made-up names: beside a record's number, a number no record has. Repeat it for more. With two, what differs from one such name to another is left out of what is compared |
 | `--shows` | Something the route named before it says when its answer is the one that was meant, and that no other answer says. Whoever is let in and answered without it, at first or after others have asked, was answered with something else, and whoever is kept out and answered with it was given it. It needs `WALL_STAFF`. Never written out |
 | `--customer-can` | A route an ordinary signed-in customer is answered at |
-| `--rounds` | How often each path is asked for. 20 unless said |
+| `--rounds` | How often each path is asked for. 20 unless said. Of fewer than six, or eight where one name stands beside a route, no difference in time can show, and it says that time was not compared |
 | `--timing fail\|warn\|off` | What a difference in time counts as. `warn` where the way to the deployment is uneven |
 | `--ignore` | A header to leave out of what is compared. Repeat it for more. A header that is another with nearly every answer, as the name of a request is, is left out by itself and said to be |
 | `WALL_STAFF`, `WALL_CUSTOMER` | In the environment: what each sends, as one header line. Never written out |
@@ -351,8 +365,88 @@ millisecond, which somebody who asks thousands of times may still
 measure, and anything a caller learns from what the check did not
 fetch.
 
-The same check is a function, for a test of your own:
-`import { check } from "site-paths/check"`.
+### Routes for everybody
+
+A route that anybody may call has to answer, and what it answers can
+give more than was meant. Two more things are asked of such routes,
+in the same command or alone.
+[What a route for everybody gives away](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md)
+says what each finds, how to mend it, and what else holds such a
+route.
+
+**Both send for real.** A wrong password counts against the account it
+names, a sign-up makes an account, and a form for messages is sent a
+dozen. Run them against a preview or a staging deployment, with
+accounts made for it.
+
+**Whether what is sent to a form is answered alike.** A sign-in that
+answers an address with an account otherwise than one without, in its
+words or in its time, has said who your customers are.
+
+```sh
+node_modules/.bin/site-paths-check --url https://staging.shop.example \
+  --alike /login --form /login \
+  --send 'email=anna@shop.example&password=not-hers' \
+  --send 'email=nobody@shop.example&password=not-hers' \
+  --shows 'Wrong email or password'
+```
+
+It sends each thing twenty times, in no order, and ends with **1**
+where the status, a header, the body, how often each answer comes, a
+number the site states of each answer, or the time of an answer tells
+one from another. A cookie that is set for one and not for another
+tells by its name, whatever it holds, and so does a field an answer
+hides in its form, other than the word the form's own page hid there.
+How each thing is answered the first time it is sent counts by itself:
+an address is free only until it was sent once. Send the staff's own
+password beside an address with no account, and it fails where the
+form for everybody signs the staff in.
+
+It compares what it was answered, and sees nothing of what an answer
+goes on to do. Whether a cookie that an answer set opens anything is
+asked by the check of a part, with that cookie as the customer's.
+
+**Whether text that no visitor types is answered with a fault.** A
+quote that is answered with "500" says that what was typed came to
+something that broke on it, which is how an injection is found.
+
+```sh
+node_modules/.bin/site-paths-check --url https://staging.shop.example \
+  --typed '/search?q=pump&page=1' --typed '/products/{17}'
+```
+
+It sends a quote, a backslash, a byte of nought, bytes that are no
+text, five thousand letters and a dozen more to each field, one at a
+time, and ends with **1** where an answer's status is 500 or above, or
+an answer of any status carries a fault's own words: a traceback, the
+lines a fault went through, what a database said of a statement.
+
+It counts what the route answered. What was sent and answered by
+something else, a count of requests (429), a connection that ended, or
+a page it was sent on to where the route as it was given does not
+send, is said and is not counted; where nothing that was sent to a
+field came to the route, it ends with **1**. At the end it asks the
+route as it was given once more, and ends with **1** where that is no
+longer answered as at first: a session ran out on the way, or the
+deployment began to count.
+
+| Option | |
+| --- | --- |
+| `--alike` | The path a form is sent to |
+| `--send` | After `--alike`: one thing that is sent there, a form's body as a browser sends it or JSON. Give two or more. After `--typed`: what is sent there, each field of which is typed text. In either, `{made-up}` is nine letters made anew for every request: an address with no account yet, for a route that takes an address once. Never written out |
+| `--send-from` | The same, read from a variable of the environment, so that a password stands in no command |
+| `--shows` | After `--alike`: something the form answers whatever was sent, in its page or in the address it sends on to. A deployment that refuses everything answers everything alike, and without this would pass. After `--typed`: something the route says as it is given, in its page or in the address it sends on to, needed where that is a refusal or sends on |
+| `--form` | The page the form is on. Each thing is then sent as a browser sends that form: with the cookies the page set, the fields it hid in the form, and where it was sent from |
+| `--typed` | A path that takes typed text, as a visitor would ask for it. Each field of its address is typed text, and each part of its path that stands in braces |
+
+What they cannot see: a difference in time below a fifth of a
+millisecond; a fault that is answered with a status below 500 and in
+words of your own; what a route stores of what it was sent; and what
+comes of an answer later, as an account does that is made at once and
+tells whoever then signs in with it that its address was free.
+
+The same checks are functions, for a test of your own:
+`import { check, alike, typed } from "site-paths/check"`.
 
 ## Being told
 
@@ -409,11 +503,31 @@ Hono 4 and Next.js 16, each with the check: without the wall the check
 fails, with it the check passes. A wall before single records is in
 the package's tests on Node's own server, and was tried by hand on
 Express 5, Hono 4 and Next.js 16, with the check both ways round. The
+check of a form was tried by hand on the sign-in forms of Django 6.1,
+Rails 8.1 and Laravel 13, each with its refusal of forged forms on,
+and with the check of typed text on a test application with an
+injection in its search. The
 wall and the hand-off are written
 against the platform's own `Request` and `Response`, and have not yet
 been run on a runtime other than Node.js.
 
 ## Changes
+
+**0.1.10.** The check asks two things of routes that anybody may call.
+`--alike` sends two things or more to one form and fails where the
+answers tell them apart, in what they say, in a number they state or in
+how long they take: an address with an account from one without, or
+the staff's own password from a wrong one. `--form` sends each as a
+browser sends that page's form. `--typed` sends text that no visitor
+types to each field of a route, and fails on a fault or a fault's own
+words. Where fewer rounds were asked for than any difference in time
+can show in, it says that time was not compared: it said that time
+told nothing. A cookie that is set is compared by its name and what is
+said of it, apart from what it holds: a cookie of another name was
+left out where what it held was another with every answer. A length
+that an answer states is counted in bytes: a path with a letter of two
+bytes, said back, failed a site that told nothing. The wall is as it
+was.
 
 **0.1.9.** The check holds a record against a name you give as not
 there (`--has-not`), where it held every route against made-up names of

@@ -18,6 +18,13 @@ outside whether its answers give away which routes a private part has:
 npx -p site-paths site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
+It asks as much of the routes that anybody may call: whether a form
+says who has an account, whether the staff's password is taken where
+everybody signs in, and whether text that no visitor types is answered
+with a fault.
+[What a route for everybody gives away](docs/public-routes.md) says
+what mends each.
+
 **A wall**, for your server. It answers every path of a private part
 alike, there or not, for whoever your own code does not let in:
 
@@ -41,6 +48,10 @@ of the lists.
 Each package says what its wall takes of a request, in millionths of a
 second, and is measured against its last release on every change: a
 version that is slower is not released ([`bench`](bench)).
+
+**A file of SQL**, for your tests. It says what a connection to your
+database may read, so that a route for everybody can be given one that
+reads what is published and nothing else: [`reader`](reader).
 
 **Being told** who came asking is the JavaScript package's
 [hand-off](docs/hand-off.md). It needs an account at Toller, a hosted

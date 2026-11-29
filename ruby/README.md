@@ -61,7 +61,7 @@ keeps everybody out, your staff among them, so give it what one of the
 staff sends:
 
 ```sh
-WALL_STAFF="cookie: _shop_session=..." npx -p site-paths@0.1.9 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+WALL_STAFF="cookie: _shop_session=..." npx -p site-paths@0.1.10 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
 The version is named so that what is given a session of your staff's
@@ -202,9 +202,14 @@ of its own: a rule that is wrong is wrong here too.
   differ: a stranger is then answered by your route at a number no
   order has, and by the wall at an order.
 - **It asks your store at every request for a record,** let in or not.
-  Ask for the record and its owner in one question, so that an order
+  Ask whether this caller has a record of that number, in one question
+  over an index of both, and not whose the record is: then an order
   that is another's and a number no order has go the same way through
-  the store. The check measures whether the time tells.
+  the store. Asked whose it is, PostgreSQL answered another's order
+  three millionths of a second later, which showed in forty thousand
+  answers of each; asked the first way, nothing showed
+  ([measured](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md#a-record-that-belongs-to-somebody)).
+  The check sees a fifth of a millisecond.
 - **Whoever is signed out is answered as for a record that is not
   there,** and is not sent to sign in: an answer that says "sign in"
   at an order's address says that the order is there.
@@ -216,6 +221,13 @@ of its own: a rule that is wrong is wrong here too.
 The check holds a record against a number that no record has, which
 you name, and is told what the record says:
 [the check, for a record](https://github.com/webodik/toller-web/tree/main/js#the-check).
+
+**What else a route for everybody gives away** is asked by the same
+check, of a site in any language: a form that says who has an account,
+the staff's password being taken where everybody signs in, and text
+that is answered with a fault. What mends each, a field the form does
+not declare, and what a public route's connection may read, are in
+[What a route for everybody gives away](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md).
 
 ## Options
 

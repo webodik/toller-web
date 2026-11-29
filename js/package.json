@@ -1,6 +1,6 @@
 {
   "name": "site-paths",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "license": "Apache-2.0",
   "description": "Stop a site from telling strangers which private routes exist: a check of a deployment and a wall for its server. No dependencies.",
   "keywords": [
@@ -50,7 +50,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/handoff.test.js test/node.test.js test/check.test.js",
+    "test": "node --test test/handoff.test.js test/node.test.js test/check.test.js test/answers.test.js",
     "types": "npx --yes --package typescript@7.0.2 tsc --project test/types"
   }
 }

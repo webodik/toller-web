@@ -2,7 +2,7 @@
 // never run: it has to compile, and the lines marked as errors have to
 // be errors.
 import { handoff, plain, wall } from "site-paths";
-import { check } from "site-paths/check";
+import { alike, check, typed } from "site-paths/check";
 import { handed, walled } from "site-paths/node";
 
 const staff = wall({ under: "/admin", allow: (request) => request.headers.get("x-staff") === "yes" });
@@ -58,4 +58,19 @@ export async function checked(): Promise<boolean> {
   // @ts-expect-error a line is one of four levels
   const wrong = found.lines[0]?.level === "error";
   return found.ok && !wrong;
+}
+
+export async function answered(): Promise<boolean> {
+  const form = await alike({
+    url: "https://preview.invalid",
+    at: "/login",
+    send: ["email=anna@shop.invalid&password=x", "email={made-up}@shop.invalid&password=x"],
+    shows: "Wrong email or password",
+    form: "/login",
+    rounds: 8,
+  });
+  // @ts-expect-error what a form shows whatever is sent is needed
+  alike({ url: "https://preview.invalid", at: "/login", send: ["a=1", "a=2"] });
+  const search = await typed({ url: "https://preview.invalid", at: "/search?q=pump" });
+  return form.ok && search.lines.every((line) => line.level !== "fail");
 }

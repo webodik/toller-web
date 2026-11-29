@@ -8,7 +8,7 @@
 # `SITE_PATHS_CHECK` names it, with its version, so that the tests fetch
 # and run nothing by themselves:
 #
-#     SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.9 site-paths-check" bundle exec rake test
+#     SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.10 site-paths-check" bundle exec rake test
 #
 # Where it is not named, the tests that need it are skipped, except
 # where the tests run for everybody (`CI` is set): there it has to be

@@ -101,6 +101,14 @@ test("a page for a missing path that names the path asked for does not fail a de
   // Nothing shows that a part is kept: only the script is warned of.
   assert.deepEqual(said(found, "warn"), ["/app.js is sent to every browser and names /admin/users"]);
 
+  // A letter of the path that is two bytes, said back as it reads: the
+  // length an answer states is in bytes, and is the path's by as many.
+  const read = (request, response) => names_it({ method: request.method, url: decodeURIComponent(request.url) }, response);
+  const spelled = await site({ before: walled({ under: "/admin", allow: () => false, missing: read }), answer: (request, response) => (read(request, response), true) });
+  t.after(spelled.close);
+  const of_two_bytes = await check({ url: spelled.url, under: "/admin", has: ["/admin/\u00fcbersicht"], rounds: 6, also: [], timing: "off" });
+  assert.equal(of_two_bytes.ok, true, JSON.stringify(of_two_bytes.lines, null, 1));
+
   // The same page before a site with no wall: its routes still tell.
   const open = await site({ answer: (request, response) => !["/", "/app.js", "/account"].includes(request.url) && !ROUTES.includes(request.url) && (names_it(request, response), true) });
   t.after(open.close);
@@ -233,7 +241,40 @@ test("answers that are alike in every byte and not in time fail, unless time is 
   assert.ok(said(timed, "warn").some((line) => line.includes("something is kept under /admin")));
   const untimed = await check({ url: slow.url, under: "/admin", has: ROUTES, rounds: 4, timing: "off" });
   assert.equal(untimed.ok, true);
+  // Of as few answers as four no difference in time can show, and none
+  // is said to have been looked for.
+  const few = await check({ url: slow.url, under: "/admin", has: ROUTES, rounds: 4 });
+  assert.ok(!said(few, "pass").some((line) => line.includes("the time of an answer")), said(few, "pass").join("\n"));
+  assert.ok(said(few, "warn").some((line) => line.startsWith("to a stranger the time of an answer is not compared: of 4 answers a path no difference can show, and of 6 it can")), said(few, "warn").join("\n"));
+  // Whether as many answers can show a difference is asked of each
+  // route by itself: one name given beside a route in another folder
+  // leaves that route too few, and takes nothing from this one.
+  const beside = await check({ url: slow.url, under: "/admin", has: ["/admin/users", "/admin/reports/q1"], hasNot: ["/admin/reports/q9"], rounds: 6, also: [] });
+  assert.ok(said(beside, "fail").some((line) => line.startsWith("to a stranger the time of an answer tells that /admin/users is there:")), JSON.stringify(beside.lines, null, 1));
+  assert.ok(said(beside, "warn").includes("to a stranger the time of an answer is not compared at /admin/reports/q1: of 6 answers a path no difference can show, and of 8 it can"), said(beside, "warn").join("\n"));
   await assert.rejects(check({ url: slow.url, under: "/admin", has: ["/elsewhere"] }), TypeError);
+});
+
+test("a route that sets a cookie no other path sets fails, though what the cookie holds is another with every answer", async (t) => {
+  let made = 0;
+  // Every path under the part answers alike, and a route gives a
+  // cookie of its own name: as a framework does that begins a session
+  // where a handler ran.
+  const here = await site({
+    answer: (request, response) => {
+      const path = request.url.split("?")[0];
+      if (!path.startsWith("/admin/")) return false;
+      response.setHeader("set-cookie", `${ROUTES.includes(path) ? "of_a_route" : "visit"}=${(made += 1)}; Path=/`);
+      response.statusCode = 401;
+      response.end("sign in first");
+      return true;
+    },
+  });
+  t.after(here.close);
+  const found = await check({ url: here.url, under: "/admin", has: ROUTES, rounds: 6, timing: "off", also: [] });
+  assert.equal(found.ok, false);
+  const told = said(found, "fail")[0];
+  assert.ok(told.startsWith("to a stranger the answers tell that /admin/users is there: 401 there, 401 at the names beside it that are not, with another set-cookie of_a_route") && told.includes("set-cookie visit"), told);
 });
 
 test("a route that is sent on to its path with a slash, where a name that is not there is not, fails", async (t) => {
@@ -692,6 +733,6 @@ test(
       );
     });
     assert.equal(code, 0, stderr);
-    assert.deepEqual(stdout.trim().split("\n"), ["handoff plain wall", "handed walled", "check"]);
+    assert.deepEqual(stdout.trim().split("\n"), ["handoff plain wall", "handed walled", "alike check typed"]);
   },
 );
