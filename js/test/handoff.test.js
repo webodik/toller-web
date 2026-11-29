@@ -458,6 +458,93 @@ test("every spelling in the list every implementation is held to reads as the li
   }
 });
 
+test("where a wall's decision could not be had, a wall with a pattern gives its owner's own answer for that, kept by no cache", async (t) => {
+  const said = { value: false };
+  const went_wrong = [];
+  const single = {
+    match: /^\/orders\/[^/]+$/,
+    patience: 50,
+    allow: () => (typeof said.value === "function" ? said.value() : said.value),
+    // What the owner says where the store could not be asked, with
+    // what a page says of caches of its own accord.
+    undecided: () => new Response("try again in a moment", { status: 503, headers: { "cache-control": "public, max-age=60", "retry-after": "5" } }),
+    failed: (error) => went_wrong.push(error.message),
+  };
+  const keep = wall(single);
+  // A decision that was made, and was no: as for an order that is not
+  // there.
+  assert.equal((await keep(get("/orders/17"))).status, 404);
+  // One that failed, at once or later, and one that did not come.
+  const down = () => {
+    throw new Error("the store is down");
+  };
+  for (const failing of [down, async () => down(), () => new Promise(() => {})]) {
+    said.value = failing;
+    const answer = await keep(get("/orders/17"));
+    assert.deepEqual([answer.status, await answer.text(), answer.headers.get("cache-control"), answer.headers.get("retry-after")], [503, "try again in a moment", "private, no-store", "5"]);
+  }
+  assert.deepEqual(went_wrong, ["the store is down", "the store is down", "a wall's decision did not come in 50 milliseconds"]);
+  said.value = true;
+  assert.equal(await keep(get("/orders/17")), null);
+  // Where that answer fails or is none, the caller is answered as one
+  // who is kept out.
+  said.value = down;
+  const no_page = () => {
+    throw new Error("no page for it");
+  };
+  for (const broken of [no_page, () => "try again"]) {
+    const answer = await wall({ ...single, undecided: broken })(get("/orders/17"));
+    assert.deepEqual([answer.status, answer.headers.get("cache-control")], [404, "private, no-store"]);
+  }
+  assert.ok(went_wrong.includes("no page for it"));
+  // It is for a wall with a pattern. Under a part it would say that
+  // the part is kept, and it is something to call.
+  assert.throws(() => wall({ under: "/admin", allow: () => true, undecided: single.undecided }), TypeError);
+  assert.throws(() => wall({ match: /x/, allow: () => true, undecided: "try again" }), TypeError);
+
+  // In a hand-off the owner is told of a caller the wall keeps out,
+  // and of nobody whose decision could not be had: a customer whose
+  // store failed is no stranger.
+  const there = await elsewhere([{ path: "/orders/", match: "prefix", model: false, trail: false, answers: false }]);
+  t.after(there.close);
+  const handle = handoff({ host: there.host, key: KEY, walls: [{ ...single, told: "/orders/" }] });
+  await handle(get("/"), from("203.0.113.7"));
+  const sent = [];
+  const telling = { address: "203.0.113.7", waitUntil: (going) => sent.push(going) };
+  said.value = false;
+  assert.equal((await handle(get("/orders/17"), telling)).status, 404);
+  await Promise.all(sent);
+  assert.equal(there.came.length, 1);
+  said.value = down;
+  assert.equal((await handle(get("/orders/17"), telling)).status, 503);
+  await Promise.all(sent);
+  assert.equal(there.came.length, 1);
+});
+
+test("where walls overlap, an answer for a decision that could not be had is given only to a caller every other wall lets in", async (t) => {
+  const there = await elsewhere([{ path: "/admin/", match: "prefix", model: false, trail: false, answers: false }]);
+  t.after(there.close);
+  // Single orders of the staff's part, whose store is down, inside the
+  // part itself: in either order.
+  const orders = {
+    match: /^\/admin\/orders\/[^/]+$/,
+    allow: () => {
+      throw new Error("the store is down");
+    },
+    undecided: () => new Response("try again in a moment", { status: 503 }),
+    failed: () => {},
+  };
+  const part = { under: "/admin", allow: (request) => request.headers.get("cookie") === "session=of-the-staff" };
+  for (const walls of [[orders, part], [part, orders]]) {
+    const handle = handoff({ host: there.host, key: KEY, walls });
+    // A stranger is kept out of the part, and learns nothing of what
+    // is in it: not that a rule was asked there.
+    assert.equal((await handle(get("/admin/orders/17"), from("203.0.113.7"))).status, 404);
+    // The staff, whom the part lets in, are told to try again.
+    assert.equal((await handle(get("/admin/orders/17", { cookie: "session=of-the-staff" }), from("203.0.113.7"))).status, 503);
+  }
+});
+
 test("a wall keeps every path in the list every implementation is held to, and leaves the rest", async () => {
   const { readFile } = await import("node:fs/promises");
   const list = JSON.parse(await readFile(new URL("../../vectors/wall.json", import.meta.url), "utf8"));

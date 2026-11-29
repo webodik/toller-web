@@ -22,7 +22,20 @@ from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
 from ._paths import Reading, decoded_once
-from ._wall import KEPT_BY_NO_CACHE, NOTHING_THERE_BODY, NOTHING_THERE_HEADERS, NOTHING_THERE_STATUS, PATIENCE, Part, check_allow, check_missing, each_once, report
+from ._wall import (
+    KEPT_BY_NO_CACHE,
+    NOTHING_THERE_BODY,
+    NOTHING_THERE_HEADERS,
+    NOTHING_THERE_STATUS,
+    PATIENCE,
+    UNDECIDED,
+    Part,
+    check_allow,
+    check_missing,
+    check_undecided,
+    each_once,
+    report,
+)
 
 Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
@@ -71,6 +84,15 @@ class Wall:
     is passed on to the site. Where it fails or sends nothing, the bare
     404 is answered.
 
+    ``undecided`` is for a wall with a pattern: an ASGI application that
+    answers where the decision could not be had, since ``allow`` failed
+    or did not come in time, as a page that says to try again. Left out,
+    such a caller is kept out as one who was not let in, and the owner
+    of a record is answered that it is not there. It tells nothing of
+    what is there only where ``allow`` fails alike for what is there and
+    what is not. Where it fails or sends nothing, the caller is kept
+    out.
+
     Whatever answers, the answer says that no cache may keep it. A
     websocket in the part is closed before it is accepted.
     """
@@ -83,24 +105,35 @@ class Wall:
         match: str | re.Pattern[str] | None = None,
         allow: Callable[[Scope], object],
         missing: App | None = None,
+        undecided: App | None = None,
         patience: float = PATIENCE,
     ) -> None:
         check_allow(allow)
         check_missing(missing)
         self._app = app
         self._part = Part(under, match)
+        check_undecided(undecided, self._part)
         self._allow = allow
         self._missing = missing
+        self._undecided = undecided
         self._patience = patience
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket") or not self._part.covers(_readings(scope)):
             return await self._app(scope, receive, send)
-        if await self._allows(scope):
+        let_in = await self._allows(scope)
+        if let_in is True:
             return await self._app(scope, receive, send)
+        # A decision that could not be had is answered by the owner's
+        # own answer for that, where there is one and it answers. A
+        # websocket is closed as ever: that answer is a page.
+        if let_in is UNDECIDED and scope["type"] == "http" and self._undecided is not None:
+            if await self._answered_by(self._undecided, "what answers where a decision could not be had", scope, receive, send):
+                return
         await self._refuse(scope, receive, send)
 
-    async def _allows(self, scope: Scope) -> bool:
+    async def _allows(self, scope: Scope) -> object:
+        """Whether the caller is let in: ``True``, ``False``, or that it could not be had."""
         try:
             answer = self._allow(scope)
             if inspect.isawaitable(answer):
@@ -108,7 +141,36 @@ class Wall:
             return answer is True
         except Exception as failed:
             report(failed)
-            return False
+            return UNDECIDED
+
+    async def _answered_by(self, own: App, what: str, scope: Scope, receive: Receive, send: Send) -> bool:
+        """Has an application of the owner's answer, and says whether it did.
+
+        Whoever made the answer, no cache between may keep it. What
+        fails before it has sent anything, and what sends nothing, is
+        written to the site's log.
+        """
+        started = False
+
+        async def sending(message: MutableMapping[str, Any]) -> None:
+            nonlocal started
+            started = True
+            if message["type"] == "http.response.start":
+                said = [(name, value) for name, value in message.get("headers", []) if name.lower() != b"cache-control"]
+                said.append((KEPT_BY_NO_CACHE[0].encode(), KEPT_BY_NO_CACHE[1].encode()))
+                message = {**message, "headers": said}
+            await send(message)
+
+        try:
+            await own(scope, receive, sending)
+        except Exception as failed:
+            if started:
+                raise
+            report(failed)
+        else:
+            if not started:
+                report(RuntimeError(f"{what} sent no answer"))
+        return started
 
     async def _refuse(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Answers a caller who is kept out, whatever goes wrong in it."""
@@ -118,28 +180,7 @@ class Wall:
             # and the site is asked to open nothing for this caller.
             return await send({"type": "websocket.close", "code": 1000})
         if self._missing is not None:
-            started = False
-
-            async def sending(message: MutableMapping[str, Any]) -> None:
-                # Whoever made the answer, no cache between may keep it.
-                nonlocal started
-                started = True
-                if message["type"] == "http.response.start":
-                    said = [(name, value) for name, value in message.get("headers", []) if name.lower() != b"cache-control"]
-                    said.append((KEPT_BY_NO_CACHE[0].encode(), KEPT_BY_NO_CACHE[1].encode()))
-                    message = {**message, "headers": said}
-                await send(message)
-
-            try:
-                await self._missing(scope, receive, sending)
-            except Exception as failed:
-                if started:
-                    raise
-                report(failed)
-            else:
-                if not started:
-                    report(RuntimeError("what answers a caller who is kept out sent no answer"))
-            if started:
+            if await self._answered_by(self._missing, "what answers a caller who is kept out", scope, receive, send):
                 return
         headers = [(name.encode(), value.encode()) for name, value in NOTHING_THERE_HEADERS]
         headers.append((b"content-length", str(len(NOTHING_THERE_BODY)).encode()))

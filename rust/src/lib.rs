@@ -32,6 +32,39 @@ pub mod actix;
 #[cfg(feature = "axum")]
 pub mod axum;
 
+/// What the site's own decision came to for one request.
+///
+/// A decision answers `true` or `false`, or a `Result` of one where it
+/// may fail: an error says that it could not be made, as where the
+/// store that knows whose a record is did not answer. A wall takes of
+/// an error only that there is one: write it down where it is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// The caller is let in.
+    LetIn,
+    /// The caller is kept out.
+    KeptOut,
+    /// It could not be said. The caller is kept out, unless the wall
+    /// was given an answer of its owner's for this.
+    Undecided,
+}
+
+impl From<bool> for Decision {
+    fn from(let_in: bool) -> Self {
+        if let_in {
+            Self::LetIn
+        } else {
+            Self::KeptOut
+        }
+    }
+}
+
+impl<E> From<Result<bool, E>> for Decision {
+    fn from(decided: Result<bool, E>) -> Self {
+        decided.map_or(Self::Undecided, Self::from)
+    }
+}
+
 /// What the answer for a caller who is kept out says of caches, whoever
 /// made the answer: no cache between may keep it. It would be given to
 /// whoever asks next, the staff among them.

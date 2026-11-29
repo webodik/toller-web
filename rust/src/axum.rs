@@ -50,7 +50,7 @@ use tower_layer::Layer;
 use tower_service::Service;
 
 use crate::part::Part;
-use crate::KEPT_BY_NO_CACHE;
+use crate::{Decision, KEPT_BY_NO_CACHE};
 
 type Later<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 type Asked<T> = Arc<dyn Fn(Parts) -> Later<T> + Send + Sync>;
@@ -61,8 +61,9 @@ type Asked<T> = Arc<dyn Fn(Parts) -> Later<T> + Send + Sync>;
 #[derive(Clone)]
 pub struct Wall {
     part: Arc<Part>,
-    allow: Asked<bool>,
+    allow: Asked<Decision>,
     missing: Option<Asked<Response>>,
+    undecided: Option<Asked<Response>>,
 }
 
 impl fmt::Debug for Wall {
@@ -81,18 +82,20 @@ impl Wall {
     ///
     /// `allow` is the site's own decision: given the head of the
     /// request, with what the layers around the wall left on it, it
-    /// answers `true` for a caller who is let in. It is not cut short:
-    /// give what it asks a time of its own to answer in.
+    /// answers `true` for a caller who is let in, or a `Result` of that
+    /// where it may fail (see [`Decision`]). It is not cut short: give
+    /// what it asks a time of its own to answer in.
     ///
     /// # Panics
     ///
     /// Where `start` names nothing, as a setting does that was read
     /// from nowhere: a wall that keeps everything by a setting that was
     /// not made is not one to find out about later.
-    pub fn under<A, D>(start: &str, allow: A) -> Self
+    pub fn under<A, D, O>(start: &str, allow: A) -> Self
     where
         A: Fn(Parts) -> D + Send + Sync + 'static,
-        D: Future<Output = bool> + Send + 'static,
+        D: Future<Output = O> + Send + 'static,
+        O: Into<Decision>,
     {
         Self::keeping(Part::under(start), allow)
     }
@@ -104,25 +107,62 @@ impl Wall {
     ///
     /// The plain form is in small letters: a test that names a capital
     /// letter fits nothing, and its wall keeps nothing.
-    pub fn matching<T, A, D>(fits: T, allow: A) -> Self
+    pub fn matching<T, A, D, O>(fits: T, allow: A) -> Self
     where
         T: Fn(&str) -> bool + Send + Sync + 'static,
         A: Fn(Parts) -> D + Send + Sync + 'static,
-        D: Future<Output = bool> + Send + 'static,
+        D: Future<Output = O> + Send + 'static,
+        O: Into<Decision>,
     {
         Self::keeping(Part::fits(fits), allow)
     }
 
-    fn keeping<A, D>(part: Part, allow: A) -> Self
+    fn keeping<A, D, O>(part: Part, allow: A) -> Self
     where
         A: Fn(Parts) -> D + Send + Sync + 'static,
-        D: Future<Output = bool> + Send + 'static,
+        D: Future<Output = O> + Send + 'static,
+        O: Into<Decision>,
     {
         Self {
             part: Arc::new(part),
-            allow: Arc::new(move |request| Box::pin(allow(request))),
+            allow: Arc::new(move |request| {
+                let decided = allow(request);
+                Box::pin(async move { decided.await.into() })
+            }),
             missing: None,
+            undecided: None,
         }
+    }
+
+    /// For a wall with a test: what answers where the decision could not
+    /// be had, since `allow` gave an error, as a page that says to try
+    /// again. Without it such a caller is kept out as one who was not
+    /// let in, and the owner of a record is answered that it is not
+    /// there. It tells nothing of what is there only where `allow`
+    /// fails alike for what is there and what is not. Whatever it
+    /// answers, the answer says that no cache may keep it.
+    ///
+    /// # Panics
+    ///
+    /// On a wall around what is under a start: there it would say that
+    /// the part is kept.
+    #[must_use]
+    pub fn undecided<M, P, R>(mut self, page: M) -> Self
+    where
+        M: Fn(Parts) -> P + Send + Sync + 'static,
+        P: Future<Output = R> + Send + 'static,
+        R: IntoResponse,
+    {
+        assert!(
+            self.part.is_a_test(),
+            "site-paths: an answer for a decision that could not be had is for a wall with a test \
+             (`Wall::matching`): under a part it would say that the part is kept"
+        );
+        self.undecided = Some(Arc::new(move |request| {
+            let page = page(request);
+            Box::pin(async move { page.await.into_response() })
+        }));
+        self
     }
 
     /// What answers a caller who is kept out, in place of the wall's
@@ -195,8 +235,15 @@ impl Wall {
     /// Answers a caller who is kept out: as the site's own page does,
     /// where one is given, and otherwise with a bare `404`, which is
     /// what a router answers by itself for a path it does not have.
-    async fn refuse(&self, request: Parts) -> Response {
-        let mut answer = match &self.missing {
+    /// The answer for a caller who is not let in: the owner's own for a
+    /// decision that could not be had, where there is one, and else as
+    /// for a caller who is kept out.
+    async fn refuse(&self, decided: Decision, request: Parts) -> Response {
+        let page = match (decided, &self.undecided) {
+            (Decision::Undecided, Some(page)) => Some(page),
+            _ => self.missing.as_ref(),
+        };
+        let mut answer = match page {
             Some(page) => {
                 let for_the_head_alone = request.method == Method::HEAD;
                 as_a_router_answers(page(request).await, for_the_head_alone)
@@ -276,13 +323,14 @@ where
         let wall = self.wall.clone();
         let answer = Box::pin(async move {
             let (head, body) = request.into_parts();
-            if (wall.allow)(head.clone()).await {
+            let decided = (wall.allow)(head.clone()).await;
+            if decided == Decision::LetIn {
                 poll_fn(|context| site.poll_ready(context)).await?;
                 let answer = site.call(Request::from_parts(head, body)).await?;
                 return Ok(answer.into_response());
             }
             drop(body);
-            Ok(wall.refuse(head).await)
+            Ok(wall.refuse(decided, head).await)
         });
         Answer {
             from: From::Decision { answer },

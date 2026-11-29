@@ -105,6 +105,37 @@ class Django(unittest.TestCase):
                     self.kept_out(answer)
         self.assertEqual(len(written.output), 2)
 
+    def test_where_the_decision_could_not_be_had_a_wall_with_a_pattern_gives_its_owners_own_answer_for_that(self):
+        single = r"^/orders/[^/]+$"
+
+        def try_again(request):
+            return HttpResponse("try again in a moment", status=503, headers={"Cache-Control": "public, max-age=60", "Retry-After": "5"})
+
+        async def late(request):
+            await asyncio.sleep(1)
+            return True
+
+        def said(answer):
+            return answer.status_code, answer.content, answer.headers["Cache-Control"], answer.headers.get("Retry-After")
+
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            own = wall(match=single, allow=failing, undecided=try_again)(site)
+            self.assertEqual(said(own(RequestFactory().get("/orders/17"))), (503, b"try again in a moment", "private, no-store", "5"))
+            # Where Django runs on ASGI: a decision that failed, and one
+            # that did not come.
+            for allow in (failing, late):
+                awaited = wall(match=single, allow=allow, undecided=try_again, patience=0.05)(site_awaited)
+                self.assertEqual(said(asyncio.run(awaited(AsyncRequestFactory().get("/orders/17"))))[0], 503)
+            # Where that answer fails, the caller is kept out.
+            self.kept_out(wall(match=single, allow=failing, undecided=failing)(site)(RequestFactory().get("/orders/17")))
+        self.assertEqual(len(written.output), 5)
+        # A decision that was made, and was no.
+        self.kept_out(wall(match=single, allow=lambda request: False, undecided=try_again)(site)(RequestFactory().get("/orders/17")))
+        with self.assertRaises(TypeError):
+            wall(under="/admin", allow=lambda request: False, undecided=try_again)
+        with self.assertRaises(TypeError):
+            wall(match=single, allow=lambda request: False, undecided="/try-again")
+
     def test_middleware_that_would_turn_the_walls_answer_into_a_redirect_has_to_come_after_it(self):
         # Django's own middleware looks at an answer that nothing is
         # there, and redirects where the path with a slash, or with a

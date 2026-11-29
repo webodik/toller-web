@@ -1,4 +1,4 @@
-import type { HandoffSettings, Part } from "./handoff.js";
+import type { HandoffSettings, Kept } from "./handoff.js";
 
 /** What is read of the server's request. Node's own and Express's both fit. */
 export interface Asked {
@@ -9,14 +9,14 @@ export interface Asked {
 }
 
 /** A wall whose decision and whose answer are given the server's own request and response. */
-export type WallSettings<Request extends Asked = Asked, Response = unknown> = Part & {
+export type WallSettings<Request extends Asked = Asked, Response = unknown> = Kept<(request: Request, response: Response) => unknown> & {
   /** The site's own decision. Only `true` lets a caller in. */
   allow: (request: Request, response: Response) => unknown;
   /** Answers on the response as the site answers a path it does not have. A bare 404 when left out. */
   missing?: (request: Request, response: Response) => unknown;
-  /** Milliseconds `allow` may take before the caller is kept out. 3000 when left out. */
+  /** Milliseconds an awaited `allow` may take before the caller is kept out. 3000 when left out. */
   patience?: number;
-  /** Told of what went wrong in `allow` or `missing`. Left out, it is written with `console.error`. */
+  /** Told of what went wrong in `allow`, `missing` or `undecided`. Left out, it is written with `console.error`. */
   failed?: (error: unknown) => void;
   /**
    * For a hand-off: the path of the site's list at which the owner is told of a caller this wall keeps out.

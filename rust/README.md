@@ -375,6 +375,47 @@ rule is given the `HttpRequest` and reads `request.path()`.
   answers of each; asked the first way, nothing showed
   ([measured](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md#a-record-that-belongs-to-somebody)).
   The check sees a fifth of a millisecond.
+- **A rule that fails is a no, unless you say otherwise.** A rule may
+  answer a `Result`: an error says that it could not be made, and
+  keeps the caller out, the record's owner among them. So while your
+  store is down, an owner is answered as for a record that is not
+  there. `.undecided(page)` is your answer for that in its place, a
+  page that says to try again:
+
+  ```rust,no_run
+  use axum::http::request::Parts;
+  use axum::http::StatusCode;
+  use axum::{routing::get, Router};
+  use site_paths::axum::Wall;
+
+  fn single_order(place: &str) -> bool {
+      let below = place.strip_prefix("/orders/");
+      below.is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
+  }
+
+  /// Your application's rule, which gives an error where its store
+  /// did not answer.
+  async fn may_read(request: Parts) -> Result<bool, std::io::Error> {
+      // ... ask your store whether this caller has an order of that number ...
+      let _ = request;
+      Ok(false)
+  }
+
+  fn main() {
+      let routes = Router::new().route("/orders/{number}", get(|| async { "an order" }));
+      let orders = Wall::matching(single_order, may_read)
+          .undecided(|_request| async { (StatusCode::SERVICE_UNAVAILABLE, "Try again in a moment") });
+      let _site: Router = Router::new().fallback_service(orders.around(routes));
+  }
+  ```
+
+  It tells nothing of which records there are only where the rule
+  fails alike for a record that is there and one that is not, as a
+  rule does that asks the store one thing by the caller and the
+  number. A rule that fails for some records and not for others says
+  by that answer which they are. And where such a wall stands inside
+  a part that another wall keeps, have the part's wall asked first, so
+  that a stranger is kept out of the part before this rule is asked.
 - **Whoever is signed out is answered as for a record that is not
   there,** and is not sent to sign in: an answer that says "sign in"
   at an order's address says that the order is there.
@@ -400,7 +441,8 @@ not declare, and what a public route's connection may read, are in
 | --- | --- |
 | `Wall::under(start, allow)` | A wall around what is under `start`, as a visitor asks for it: the path itself and everything below it, however a request spells it. `/` is the whole site |
 | `Wall::matching(fits, allow)` | In place of a start: a wall around the paths that fit your own test, a `Fn(&str) -> bool`, such as `\|place\| place.ends_with(".js.map")`. It is tried on every place a path stands at, in its plain form, which is in small letters: a test that names a capital letter fits nothing, and its wall keeps nothing. With the `regex` crate, whose patterns take time in proportion to the path: `move \|place\| pattern.is_match(place)` |
-| `allow` | Your decision, an `async fn` that is given the head of the request (`Parts` on axum, `HttpRequest` on actix-web) and answers `true` for a caller who is let in. It is not cut short, so give what it asks a time limit of its own. Where it panics, the request ends as any request whose handler panics, and nobody is let in |
+| `allow` | Your decision, an `async fn` that is given the head of the request (`Parts` on axum, `HttpRequest` on actix-web) and answers `true` for a caller who is let in, or a `Result` of that where it may fail: an error says that the decision could not be made, and is yours to write down where it is made. It is not cut short, so give what it asks a time limit of its own. Where it panics, the request ends as any request whose handler panics, and nobody is let in |
+| `.undecided(page)` | For a wall with a test (`Wall::matching`): what answers where your decision could not be had, since `allow` gave an error, as a page that says to try again (`503`). It is given the head of the request and returns a response, as `.missing` does. Without it such a caller is kept out as any other. On a wall under a start it panics when the wall is made: there it would say that the part is kept. Whatever it answers, the answer says that no cache may keep it |
 | `.missing(page)` | What answers a caller who is kept out, in place of the bare `404`: an `async fn` that is given the head of the request and returns a response. It is not your router: nothing that is kept out is passed on to it. Whatever it answers, the answer says that no cache may keep it |
 
 A wall cannot be made with no part or with no decision, and one whose
@@ -492,6 +534,15 @@ SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.10 site-paths-check" cargo 
 ```
 
 ## Changes
+
+**0.1.3.** A decision may answer a `Result`, and a wall with a test
+may be given an answer for a decision that could not be had
+(`.undecided`): where `allow` gives an error, it is given in place of
+the answer that nothing is there, so that the owner of a record is not
+told that it is gone while the store is down. It is kept by no cache.
+A decision that answers `bool` does as it did. The README says how a
+rule for a record asks its store, and where to read what else a route
+for everybody gives away.
 
 **0.1.2.** The documents say more, and nothing in the wall is changed.
 The README says how a wall stands before single records, such as an

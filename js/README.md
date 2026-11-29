@@ -151,7 +151,8 @@ it keeps out, and with `null` for a request that is the site's.
 | `match` | In place of `under`: a pattern for the paths to keep, such as `/\.js\.map$/`. It is tried in either case, as a path is read. It is not cut short: a pattern that can take long on a long path is yours to avoid |
 | `allow` | Your decision. Only `true` lets a caller in: anything else, or an error, keeps the caller out. So does a decision that is awaited and does not come in three seconds; one that is made without waiting is taken when it is made, however long that was |
 | `missing` | What your site answers for a path it does not have. Left out, and where it fails or (with `wall`) returns what is no `Response`, a bare `404` is answered |
-| `failed` | Told of what went wrong in `allow` or `missing`, so that a mistake there does not keep your staff out unseen. Left out, it is written with `console.error` |
+| `undecided` | For a wall with `match`: what your site answers where your decision could not be had, since `allow` failed or was late, as a page that says to try again (`503`). Left out, such a caller is kept out as any other. Under a part it is refused: there it would say that the part is kept. Where it fails, the caller is kept out. Whatever answers, no cache may keep it. In a hand-off, the owner is told of nobody it answers |
+| `failed` | Told of what went wrong in `allow`, `missing` or `undecided`, so that a mistake there does not keep your staff out unseen. Left out, it is written with `console.error` |
 
 A wall cannot be made with no part or two, with a start or a pattern
 that names nothing, or with no `allow`: a wall that keeps nothing, or
@@ -248,14 +249,32 @@ of its own: a rule that is wrong is wrong here too.
   answers of each; asked the first way, nothing showed
   ([measured](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md#a-record-that-belongs-to-somebody)).
   The check sees a fifth of a millisecond.
-- **A rule that is late is a no.** A rule that is awaited and has not
-  answered in three seconds keeps the caller out, the record's owner
-  among them: while your store is slow, an owner is answered as for a
-  record that is not there. In our lab an attacker's slow statements
-  held a store for up to nine seconds at a time, and twelve of thirty
-  asks by owners for their own orders were answered so. What stopped
-  it there was the store: a connection of its own for the route the
-  statements came through, and a limit of time for a statement
+- **A rule that fails or is late is a no, unless you say otherwise.**
+  A rule that throws, or that is awaited and has not answered in three
+  seconds, keeps the caller out, the record's owner among them: while
+  your store is slow or down, an owner is answered as for a record
+  that is not there. `undecided` is your answer for that in its place,
+  a page that says to try again:
+
+  ```js
+  undecided: (request, response) => {
+    response.statusCode = 503;
+    response.end("Try again in a moment");
+  },
+  ```
+
+  It tells nothing of which records there are only where the rule
+  fails alike for a record that is there and one that is not, as a
+  rule does that asks the store one thing by the caller and the
+  number. A rule that fails for some records and not for others says
+  by that answer which they are. And where such a wall stands inside
+  a part that another wall keeps, have the part's wall asked first, so
+  that a stranger is kept out of the part before this rule is asked.
+  In our lab an attacker's slow statements held a store for up to nine
+  seconds at a time, and twelve of thirty asks by owners for their own
+  orders were answered as not there. What stopped it there was the
+  store: a connection of its own for the route the statements came
+  through, and a limit of time for a statement
   ([what a route for everybody may read](https://github.com/webodik/toller-web/tree/main/reader)).
 - **Whoever is signed out is answered as for a record that is not
   there,** and is not sent to sign in: an answer that says "sign in"
@@ -274,7 +293,7 @@ WALL_STAFF="cookie: session=…" WALL_CUSTOMER="cookie: session=…" \
 ```
 
 That is the check as your project has it installed. Where the site is
-no JavaScript project, `npx -p site-paths@0.1.10 site-paths-check` runs
+no JavaScript project, `npx -p site-paths@0.1.11 site-paths-check` runs
 it: name the version, so that what is given a session is a version you
 chose and not whichever is the newest that day. Without `-p
 site-paths` npm is asked for a package named as the command is, which
@@ -512,6 +531,14 @@ against the platform's own `Request` and `Response`, and have not yet
 been run on a runtime other than Node.js.
 
 ## Changes
+
+**0.1.11.** A wall with a pattern may be given an answer for a
+decision that could not be had (`undecided`): where `allow` fails or
+is late, it is given in place of the answer that nothing is there, so
+that the owner of a record is not told that it is gone while the store
+is down. It is kept by no cache, and in a hand-off the owner is told
+of nobody it answers. Left out, a wall does as it did. The check is as
+it was.
 
 **0.1.10.** The check asks two things of routes that anybody may call.
 `--alike` sends two things or more to one form and fails where the

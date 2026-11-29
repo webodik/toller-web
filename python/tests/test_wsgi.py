@@ -131,6 +131,41 @@ class Wsgi(unittest.TestCase):
         answer.close()
         self.assertEqual(closed, [True])
 
+    def test_where_the_decision_could_not_be_had_a_wall_with_a_pattern_gives_its_owners_own_answer_for_that(self):
+        def try_again(environ, start_response):
+            start_response("503 Service Unavailable", [("Cache-Control", "public, max-age=60"), ("Retry-After", "5")])
+            return [b"try again in a moment"]
+
+        def down(environ):
+            raise RuntimeError("the store is down")
+
+        single = r"^/orders/[^/]+$"
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            kept = Wall(site, match=single, allow=down, undecided=try_again)
+            self.assertEqual(asked(kept, "/orders/17"), (503, {"Retry-After": "5", "cache-control": "private, no-store"}, b"try again in a moment"))
+        self.assertIn("the store is down", written.output[0])
+        # A decision that was made, and was no: as for an order that is
+        # not there.
+        self.assertEqual(asked(Wall(site, match=single, allow=nobody, undecided=try_again), "/orders/17")[0], 404)
+        # Where that answer fails or starts nothing, the caller is kept out.
+        def no_page(environ, start_response):
+            raise RuntimeError("no page for it")
+
+        def nothing_at_all(environ, start_response):
+            return []
+
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            for broken in (no_page, nothing_at_all):
+                with self.subTest(broken):
+                    status, headers, _ = asked(Wall(site, match=single, allow=down, undecided=broken), "/orders/17")
+                    self.assertEqual((status, headers["cache-control"]), (404, "private, no-store"))
+        self.assertEqual(len(written.output), 4)
+        # It is for a wall with a pattern, and is an application.
+        with self.assertRaises(TypeError):
+            Wall(site, under="/admin", allow=nobody, undecided=try_again)
+        with self.assertRaises(TypeError):
+            Wall(site, match=single, allow=nobody, undecided="/try-again")
+
     def test_a_path_is_read_as_written_and_as_the_server_passes_it_on(self):
         kept = Wall(site, under="/admin", allow=nobody)
         # A server that says nothing of how the path was written.

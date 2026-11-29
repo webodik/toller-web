@@ -11,6 +11,10 @@ const maps = wall({ match: /\.js\.map$/, allow: () => false, missing: () => new 
 wall({ under: "/admin", match: /x/, allow: () => true });
 // @ts-expect-error a wall needs the site's own decision
 wall({ under: "/admin" });
+// Where the decision could not be had, a wall with a pattern may give an answer of its owner's.
+wall({ match: /^\/orders\/[^/]+$/, allow: () => true, undecided: () => new Response("try again", { status: 503 }) });
+// @ts-expect-error under a part it would say that the part is kept
+wall({ under: "/admin", allow: () => true, undecided: () => new Response("try again", { status: 503 }) });
 
 const paths = handoff({ host: "https://paths.invalid", key: "k", visitor: "x-forwarded-for", walls: [{ under: "/admin", allow: () => true }] });
 
@@ -34,6 +38,14 @@ export const kept = walled({
   under: "/admin",
   allow: (request: Signed) => request.user?.staff === true,
   missing: (_request: Signed, response: Answering) => response.end("no such page"),
+});
+export const single = walled({
+  match: /^\/orders\/[^/]+$/,
+  allow: (request: Signed) => request.user?.staff === true,
+  undecided: (_request: Signed, response: Answering) => {
+    response.statusCode = 503;
+    response.end("try again in a moment");
+  },
 });
 export const handing = handed({
   host: "https://paths.invalid",

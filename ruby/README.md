@@ -210,6 +210,23 @@ of its own: a rule that is wrong is wrong here too.
   answers of each; asked the first way, nothing showed
   ([measured](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md#a-record-that-belongs-to-somebody)).
   The check sees a fifth of a millisecond.
+- **A rule that fails is a no, unless you say otherwise.** A rule
+  that raises keeps the caller out, the record's owner among them:
+  while your store is down, an owner is answered as for a record that
+  is not there. `undecided` is your answer for that in its place, a
+  page that says to try again:
+
+  ```ruby
+  undecided: ->(_env) { [503, { "content-type" => "text/plain" }, ["Try again in a moment"]] }
+  ```
+
+  It tells nothing of which records there are only where the rule
+  fails alike for a record that is there and one that is not, as a
+  rule does that asks the store one thing by the caller and the
+  number. A rule that fails for some records and not for others says
+  by that answer which they are. And where such a wall stands inside
+  a part that another wall keeps, have the part's wall asked first, so
+  that a stranger is kept out of the part before this rule is asked.
 - **Whoever is signed out is answered as for a record that is not
   there,** and is not sent to sign in: an answer that says "sign in"
   at an order's address says that the order is there.
@@ -237,6 +254,7 @@ not declare, and what a public route's connection may read, are in
 | `match` | A pattern for the paths that are kept, in place of `under`: `%r{\A/(en\|de)/admin(/\|\z)}` for a part under each language. It is tried in either case, as a path is read. It is given a second for a path unless it has a time limit of its own (`Regexp.new(source, timeout: 2)`): a path it runs out of time on is kept |
 | `allow` | Your decision, called with the request's environment. Only `true` itself lets a caller in: anything else keeps the caller out, and so does whatever goes wrong in it, a mistake too. What went wrong is written to `rack.errors`, where your server writes what goes wrong. It is not cut short, so give what it asks a time limit of its own |
 | `missing` | A Rack application that answers a caller who is kept out, in place of the plain `404`. It is called with the request's environment as it came, and is not your site: nothing that is kept out is passed on to it. Where it fails or answers with no response Rack takes, the plain `404` is answered, and what went wrong is written as for `allow` |
+| `undecided` | For a wall with `match`: a Rack application that answers where your decision could not be had, since `allow` failed, as a page that says to try again (`503`). Left out, such a caller is kept out as any other. Under a part it is refused: there it would say that the part is kept. Where it fails or answers with no response Rack takes, the caller is kept out. Whatever answers, no cache may keep it |
 
 A wall cannot be made with no part or two, with a start or a pattern
 that names nothing, or with no `allow`: a wall that keeps nothing, or
@@ -299,6 +317,14 @@ of one. It was not put behind nginx or a CDN here, and not before an
 application that is an API only.
 
 ## Changes
+
+**0.1.3.** A wall with a pattern may be given an answer for a decision
+that could not be had (`undecided`): where `allow` fails, it is given
+in place of the answer that nothing is there, so that the owner of a
+record is not told that it is gone while the store is down. It is kept
+by no cache. Left out, a wall does as it did. The README says how a
+rule for a record asks its store, and where to read what else a route
+for everybody gives away.
 
 **0.1.2.** A wall's pattern is tried in either case. A path is read in
 small letters, so a pattern with a capital letter in it fitted nothing,

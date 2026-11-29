@@ -494,3 +494,68 @@ fn a_wall_whose_start_is_empty_is_not_made() {
 fn a_wall_whose_start_is_blank_is_not_made() {
     let _ = Wall::under(" ", nobody);
 }
+
+/// Single orders, as a wall's test names them.
+fn single_order(place: &str) -> bool {
+    place
+        .strip_prefix("/orders/")
+        .is_some_and(|number| !number.is_empty() && !number.contains('/'))
+}
+
+/// A decision that could not be made: the store that knows whose an
+/// order is does not answer.
+async fn store_is_down(_request: Parts) -> Result<bool, &'static str> {
+    Err("the store is down")
+}
+
+#[tokio::test]
+async fn where_the_decision_could_not_be_had_a_wall_with_a_test_gives_its_owners_own_answer_for_that(
+) {
+    // Whoever is signed in owns the order, where the store answers.
+    async fn its_owner(request: Parts) -> Result<bool, &'static str> {
+        Ok(request.headers.contains_key("cookie"))
+    }
+    // What the owner says where the store could not be asked, with
+    // what a page says of caches of its own accord.
+    let try_again = |_request: Parts| async {
+        let said = [(CACHE_CONTROL, "public, max-age=60")];
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            said,
+            "try again in a moment",
+        )
+    };
+    let orders = || Router::new().route("/orders/{number}", get(|| async { "the order" }));
+
+    let site = Wall::matching(single_order, store_is_down)
+        .undecided(try_again)
+        .around(orders());
+    let answer = asked(&site, "/orders/17").await;
+    assert_eq!(
+        (answer.status, answer.body.as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, "try again in a moment")
+    );
+    assert_eq!(answer.says("cache-control"), ["private, no-store"]);
+
+    // A decision that was made: yes, and no, which is as for an order
+    // that is not there.
+    let decided = Wall::matching(single_order, its_owner)
+        .undecided(try_again)
+        .around(orders());
+    let owner = Some("session=of-a-customer");
+    let let_in = asked_as(&decided, Method::GET, "/orders/17", owner).await;
+    assert_eq!(let_in.body, "the order");
+    is_kept_out(&asked(&decided, "/orders/17").await);
+
+    // With no answer for it, a decision that could not be made keeps
+    // the caller out, as ever.
+    let bare = Wall::matching(single_order, store_is_down).around(orders());
+    is_kept_out(&asked(&bare, "/orders/17").await);
+}
+
+#[test]
+#[should_panic(expected = "for a wall with a test")]
+fn an_answer_for_a_decision_that_could_not_be_had_is_not_taken_under_a_part() {
+    let _ = Wall::under("/admin", nobody)
+        .undecided(|_request: Parts| async { StatusCode::SERVICE_UNAVAILABLE });
+}

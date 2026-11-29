@@ -37,7 +37,7 @@ use actix_web::{Error, HttpRequest, HttpResponse};
 use pin_project_lite::pin_project;
 
 use crate::part::Part;
-use crate::KEPT_BY_NO_CACHE;
+use crate::{Decision, KEPT_BY_NO_CACHE};
 
 // What decides is passed from one of a server's workers to another, as
 // the wall is. What it gives to await stays with the worker that asked.
@@ -50,8 +50,9 @@ type Asked<T> = Arc<dyn Fn(HttpRequest) -> Later<T> + Send + Sync>;
 #[derive(Clone)]
 pub struct Wall {
     part: Arc<Part>,
-    allow: Asked<bool>,
+    allow: Asked<Decision>,
     missing: Option<Asked<HttpResponse>>,
+    undecided: Option<Asked<HttpResponse>>,
 }
 
 impl fmt::Debug for Wall {
@@ -86,10 +87,11 @@ impl Wall {
     /// Where `start` names nothing, as a setting does that was read
     /// from nowhere: a wall that keeps everything by a setting that was
     /// not made is not one to find out about later.
-    pub fn under<A, D>(start: &str, allow: A) -> Self
+    pub fn under<A, D, O>(start: &str, allow: A) -> Self
     where
         A: Fn(HttpRequest) -> D + Send + Sync + 'static,
-        D: Future<Output = bool> + 'static,
+        D: Future<Output = O> + 'static,
+        O: Into<Decision>,
     {
         Self::keeping(Part::under(start), allow)
     }
@@ -101,25 +103,58 @@ impl Wall {
     ///
     /// The plain form is in small letters: a test that names a capital
     /// letter fits nothing, and its wall keeps nothing.
-    pub fn matching<T, A, D>(fits: T, allow: A) -> Self
+    pub fn matching<T, A, D, O>(fits: T, allow: A) -> Self
     where
         T: Fn(&str) -> bool + Send + Sync + 'static,
         A: Fn(HttpRequest) -> D + Send + Sync + 'static,
-        D: Future<Output = bool> + 'static,
+        D: Future<Output = O> + 'static,
+        O: Into<Decision>,
     {
         Self::keeping(Part::fits(fits), allow)
     }
 
-    fn keeping<A, D>(part: Part, allow: A) -> Self
+    fn keeping<A, D, O>(part: Part, allow: A) -> Self
     where
         A: Fn(HttpRequest) -> D + Send + Sync + 'static,
-        D: Future<Output = bool> + 'static,
+        D: Future<Output = O> + 'static,
+        O: Into<Decision>,
     {
         Self {
             part: Arc::new(part),
-            allow: Arc::new(move |request| Box::pin(allow(request))),
+            allow: Arc::new(move |request| {
+                let decided = allow(request);
+                Box::pin(async move { decided.await.into() })
+            }),
             missing: None,
+            undecided: None,
         }
+    }
+
+    /// For a wall with a test: what answers where the decision could not
+    /// be had, since `allow` gave an error, as a page that says to try
+    /// again. Without it such a caller is kept out as one who was not
+    /// let in, and the owner of a record is answered that it is not
+    /// there. It tells nothing of what is there only where `allow`
+    /// fails alike for what is there and what is not. Whatever it
+    /// answers, the answer says that no cache may keep it.
+    ///
+    /// # Panics
+    ///
+    /// On a wall around what is under a start: there it would say that
+    /// the part is kept.
+    #[must_use]
+    pub fn undecided<M, P>(mut self, page: M) -> Self
+    where
+        M: Fn(HttpRequest) -> P + Send + Sync + 'static,
+        P: Future<Output = HttpResponse> + 'static,
+    {
+        assert!(
+            self.part.is_a_test(),
+            "site-paths: an answer for a decision that could not be had is for a wall with a test \
+             (`Wall::matching`): under a part it would say that the part is kept"
+        );
+        self.undecided = Some(Arc::new(move |request| Box::pin(page(request))));
+        self
     }
 
     /// What answers a caller who is kept out, in place of the wall's
@@ -165,8 +200,15 @@ impl Wall {
 
     /// Answers a caller who is kept out: as the site's own page does,
     /// where one is given, and with a bare `404` otherwise.
-    async fn refuse(&self, request: HttpRequest) -> HttpResponse {
-        let mut answer = match &self.missing {
+    /// The answer for a caller who is not let in: the owner's own for a
+    /// decision that could not be had, where there is one, and else as
+    /// for a caller who is kept out.
+    async fn refuse(&self, decided: Decision, request: HttpRequest) -> HttpResponse {
+        let page = match (decided, &self.undecided) {
+            (Decision::Undecided, Some(page)) => Some(page),
+            _ => self.missing.as_ref(),
+        };
+        let mut answer = match page {
             Some(page) => page(request).await,
             None => HttpResponse::NotFound().finish(),
         };
@@ -224,11 +266,12 @@ where
         let site = Rc::clone(&self.site);
         let wall = self.wall.clone();
         let answer = Box::pin(async move {
-            if (wall.allow)(request.request().clone()).await {
+            let decided = (wall.allow)(request.request().clone()).await;
+            if decided == Decision::LetIn {
                 return Ok(site.call(request).await?.map_into_left_body());
             }
             let (request, _body) = request.into_parts();
-            let answer = wall.refuse(request.clone()).await;
+            let answer = wall.refuse(decided, request.clone()).await;
             Ok(ServiceResponse::new(request, answer).map_into_right_body())
         });
         Answer {

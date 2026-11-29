@@ -102,6 +102,25 @@ of orders. With the same statements sent again by hand, the customer
 was answered at their own order every time, and at once; before, two
 asks of five were answered as not there.
 
+**And say so where the rule could not be asked.** A store can be down
+for reasons that are nobody's attack. Every wall with a pattern takes
+an answer of yours for a decision that could not be had, since the
+rule failed or, where the wall gives it a time, was late: `undecided`
+(`Undecided` with `Decide` in Go, `.undecided` in Rust), a page that
+says to try again with `503`, which no cache may keep. It is given in
+place of "not there". Left out, a wall does as before.
+
+It tells nothing of which records there are only where the rule fails
+alike for a record that is there and one that is not. The rule above
+does: it asks the store one thing, by the caller and the number, and
+a store that does not answer fails it for both. A rule that fails for
+some records and not for others says by that answer which they are.
+And a wall under a part takes no such answer: there it would say that
+the part is kept. Where a wall with it stands inside a part that
+another wall keeps, have the part's wall asked first, so that a
+stranger is kept out of the part before this rule is asked. A
+hand-off asks every wall before it gives the answer.
+
 ## A form that says who has an account
 
 A sign-in that answers "wrong password" for an address it knows and

@@ -14,6 +14,10 @@ _LOG = logging.getLogger("site_paths")
 #: Seconds a decision may take before the caller is kept out.
 PATIENCE = 3.0
 
+#: What a decision is where it could not be had: it failed, or did not
+#: come in time.
+UNDECIDED = object()
+
 #: What every answer to a caller who is kept out says of caches,
 #: whoever made the answer: no cache between may keep it. It would be
 #: given to whoever asks next, the staff among them.
@@ -53,6 +57,11 @@ class Part:
             text, flags = (match, 0) if isinstance(match, str) else (match.pattern, match.flags)
             self._pattern = re.compile(text, flags | re.IGNORECASE)
 
+    @property
+    def by_pattern(self) -> bool:
+        """Whether the part is what fits a pattern, and not what is under a path."""
+        return self._pattern is not None
+
     def _holds(self, path: str) -> bool:
         if self._pattern is not None:
             return self._pattern.search(path) is not None
@@ -88,6 +97,24 @@ def check_missing(missing: object) -> None:
     """
     if missing is not None and not callable(missing):
         raise TypeError("what answers a caller who is kept out is called, and is no path: a wall passes nothing that is kept out on to the site")
+
+
+def check_undecided(undecided: object, part: Part) -> None:
+    """What answers where a decision could not be had is the owner's to call, for a wall with a pattern.
+
+    A decision could not be had where it failed, or did not come in
+    time. Left out, such a caller is kept out as one who was not let
+    in, and the owner of a record is answered that it is not there.
+    Under a part an answer of its own would say that the part is kept.
+    """
+    if undecided is None:
+        return
+    if not callable(undecided):
+        raise TypeError("what answers where a wall's decision could not be had is called, and is no path")
+    if not part.by_pattern:
+        raise TypeError(
+            "an answer for a decision that could not be had is for a wall with a pattern: under a part it would say that the part is kept"
+        )
 
 
 def each_once(spelled: Iterable[bytes]) -> list[Reading]:

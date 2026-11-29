@@ -377,3 +377,66 @@ fn a_wall_whose_start_is_empty_is_not_made() {
 fn a_wall_whose_start_is_blank_is_not_made() {
     let _ = Wall::under(" ", nobody);
 }
+
+/// Single orders, as a wall's test names them.
+fn single_order(place: &str) -> bool {
+    place
+        .strip_prefix("/orders/")
+        .is_some_and(|number| !number.is_empty() && !number.contains('/'))
+}
+
+/// A decision that could not be made: the store that knows whose an
+/// order is does not answer.
+async fn store_is_down(_request: HttpRequest) -> Result<bool, &'static str> {
+    Err("the store is down")
+}
+
+#[actix_web::test]
+async fn where_the_decision_could_not_be_had_a_wall_with_a_test_gives_its_owners_own_answer_for_that(
+) {
+    // Whoever is signed in owns the order, where the store answers.
+    async fn its_owner(request: HttpRequest) -> Result<bool, &'static str> {
+        Ok(request.headers().contains_key("x-signed-in-as"))
+    }
+    // What the owner says where the store could not be asked, with
+    // what a page says of caches of its own accord.
+    let try_again = |_request: HttpRequest| async {
+        HttpResponse::ServiceUnavailable()
+            .insert_header((CACHE_CONTROL, "public, max-age=60"))
+            .body("try again in a moment")
+    };
+    fn orders(site: &mut web::ServiceConfig) {
+        site.route("/orders/{number}", web::get().to(|| async { "the order" }));
+    }
+
+    let down = Wall::matching(single_order, store_is_down).undecided(try_again);
+    let site = init_service(App::new().configure(orders).wrap(down)).await;
+    let answer = asked(&site, "/orders/17").await;
+    assert_eq!(
+        (answer.status, answer.body.as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, "try again in a moment")
+    );
+    assert_eq!(answer.says("cache-control"), ["private, no-store"]);
+
+    // A decision that was made: yes, and no, which is as for an order
+    // that is not there.
+    let decided = Wall::matching(single_order, its_owner).undecided(try_again);
+    let site = init_service(App::new().configure(orders).wrap(decided)).await;
+    let owner = Some("customer");
+    let let_in = asked_as(&site, Method::GET, "/orders/17", owner).await;
+    assert_eq!(let_in.body, "the order");
+    is_kept_out(&asked(&site, "/orders/17").await);
+
+    // With no answer for it, a decision that could not be made keeps
+    // the caller out, as ever.
+    let bare = Wall::matching(single_order, store_is_down);
+    let site = init_service(App::new().configure(orders).wrap(bare)).await;
+    is_kept_out(&asked(&site, "/orders/17").await);
+}
+
+#[test]
+#[should_panic(expected = "for a wall with a test")]
+fn an_answer_for_a_decision_that_could_not_be_had_is_not_taken_under_a_part() {
+    let _ = Wall::under("/admin", nobody)
+        .undecided(|_request: HttpRequest| async { HttpResponse::ServiceUnavailable().finish() });
+}

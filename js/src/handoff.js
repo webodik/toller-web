@@ -194,6 +194,9 @@ const NOTHING_THERE = () =>
   });
 // A decision that did not come in time.
 const LATE = Symbol("late");
+// What a wall's decision is where it could not be had: it failed, or
+// did not come in time.
+const UNDECIDED = Symbol("undecided");
 
 // One wall, as requests are compared with it.
 //
@@ -213,9 +216,21 @@ const LATE = Symbol("late");
 //             it fails or returns no answer, the bare 404 is answered.
 //             Whatever answers, the answer says that no cache may keep
 //             it
-//   failed    told of what went wrong in `allow` or `missing`, for the
-//             owner's log. Left out, it is written where the platform
-//             writes what goes wrong
+//   undecided for a wall with a pattern: what the site answers where
+//             the decision could not be had, since `allow` failed or
+//             did not come in `patience`. Given the request, it
+//             returns that answer, as a page that says to try again.
+//             Left out, such a caller is kept out as one whom `allow`
+//             did not let in: an owner of a record is then answered
+//             that the record is not there. It tells nothing of what
+//             is there only where `allow` fails alike for what is
+//             there and what is not. Under a part it would say that
+//             the part is kept, and is not taken. Where it fails or
+//             returns no answer, the caller is kept out. Whatever
+//             answers, the answer says that no cache may keep it
+//   failed    told of what went wrong in `allow`, `missing` or
+//             `undecided`, for the owner's log. Left out, it is written
+//             where the platform writes what goes wrong
 //   told      for a hand-off: the path of the site's list at which the
 //             owner is told of a caller this wall keeps out, where the
 //             list has it. That path is then the wall's alone: what is
@@ -226,7 +241,7 @@ const LATE = Symbol("late");
 //             told at whichever path of the list the request is under,
 //             and what else is asked under that path is passed on as at
 //             any path of the list
-function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000, failed = written, told }) {
+function walled({ under, match, allow, missing = NOTHING_THERE, undecided, patience = 3_000, failed = written, told }) {
   if (typeof allow !== "function") throw new TypeError("a wall needs the site's own decision of who is let in");
   if ((under === undefined) === (match === undefined)) {
     throw new TypeError("a wall keeps what is under a path, or what fits a pattern");
@@ -242,6 +257,12 @@ function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000
   }
   if (told !== undefined && (typeof told !== "string" || !told.trim().startsWith("/"))) {
     throw new TypeError("where the owner is told of a wall is a path of the site's list");
+  }
+  if (undecided !== undefined && typeof undecided !== "function") {
+    throw new TypeError("what answers where a wall's decision could not be had is something to call");
+  }
+  if (undecided !== undefined && match === undefined) {
+    throw new TypeError("an answer for a decision that could not be had is for a wall with a pattern: under a part it would say that the part is kept");
   }
   // Whatever goes wrong in telling of it changes nothing.
   const tell = (error) => {
@@ -264,6 +285,9 @@ function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000
     // Whether a request is in the part: its path stands there at some
     // point, in some reading of it, or is deeper than a path is read.
     covers: (read_of) => read_of.some((one) => one.deep || one.stood.some(in_part)),
+    // Whether the caller is let in: true, false, or that it could not
+    // be had, where the owner has an answer for that. Without one, a
+    // decision that could not be had is a no.
     async allows(request, told) {
       let waiting;
       try {
@@ -278,13 +302,37 @@ function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000
           waiting = setTimeout(done, Math.max(patience - (Date.now() - asked_at), 0), LATE);
         });
         const answer = await Promise.race([decision, late]);
-        if (answer === LATE) tell(new Error(`a wall's decision did not come in ${patience} milliseconds`));
+        if (answer === LATE) {
+          tell(new Error(`a wall's decision did not come in ${patience} milliseconds`));
+          return undecided === undefined ? false : UNDECIDED;
+        }
         return answer === true;
       } catch (error) {
         tell(error);
-        return false;
+        return undecided === undefined ? false : UNDECIDED;
       } finally {
         clearTimeout(waiting);
+      }
+    },
+    // The answer for a caller of whom `allow` said true, false, or
+    // nothing that could be had: nothing where the request is the
+    // site's to answer.
+    async answer(let_in, request, told) {
+      if (let_in === true) return null;
+      if (let_in !== UNDECIDED) return this.refuse(request, told);
+      try {
+        const answer = await undecided(request, told);
+        // A word of the server's own kind, for what answers there.
+        if (typeof answer === "symbol") return answer;
+        if (!(answer instanceof Response)) throw new TypeError("what answers where a decision could not be had returned no `Response`");
+        // Whoever made the answer, no cache between may keep it.
+        const headers = new Headers(answer.headers);
+        headers.set("cache-control", KEPT_BY_NO_CACHE);
+        return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers });
+      } catch (error) {
+        // With no answer of the owner's for it, the caller is kept out.
+        tell(error);
+        return this.refuse(request, told);
       }
     },
     // The answer for a caller who is kept out. Whatever goes wrong in
@@ -325,7 +373,7 @@ export function wall(settings) {
   const kept = walled(settings);
   return async function keep(request, told = {}) {
     if (!kept.covers(readings(new URL(request.url), told))) return null;
-    return (await kept.allows(request, told)) ? null : kept.refuse(request, told);
+    return kept.answer(await kept.allows(request, told), request, told);
   };
 }
 
@@ -515,12 +563,26 @@ export function handoff({ host, key, visitor, fetch = globalThis.fetch, every = 
     // every one of them, whatever order they were given in.
     const read_of = kept.length > 0 ? readings(url, told) : [];
     let wall = null;
+    let unsure = null;
     for (const one of kept) {
-      if (one.covers(read_of) && !(await one.allows(request, told))) {
-        wall = one;
-        break;
+      if (!one.covers(read_of)) continue;
+      const let_in = await one.allows(request, told);
+      if (let_in === true) continue;
+      // A decision that could not be had is remembered, and the walls
+      // that are left are still asked: a caller whom another wall keeps
+      // out is kept out, and is told nothing of a decision here.
+      if (let_in === UNDECIDED) {
+        unsure ??= one;
+        continue;
       }
+      wall = one;
+      break;
     }
+    // With no wall that keeps the caller out, a decision that could
+    // not be had is answered by its owner's own answer for that, and
+    // the owner is told of nobody: a caller whose store failed is no
+    // stranger.
+    if (wall === null && unsure !== null) return unsure.answer(UNDECIDED, request, told);
     const walled_in = wall === null && kept.some((one) => one.covers(read_of));
     if (walled_in) return null;
     if (list === null && !waited && !wall) {

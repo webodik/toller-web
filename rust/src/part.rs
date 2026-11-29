@@ -52,6 +52,12 @@ impl Part {
         }
     }
 
+    /// Whether the part is what fits a test, and not what is under a
+    /// start.
+    pub(crate) fn is_a_test(&self) -> bool {
+        matches!(self, Self::Fits(_))
+    }
+
     /// Whether anything below `start` may be in the part: the part is
     /// below it, or it is in the part. Of a part that fits a test
     /// nothing says otherwise.

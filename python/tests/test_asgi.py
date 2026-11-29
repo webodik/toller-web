@@ -134,6 +134,54 @@ class Asgi(unittest.TestCase):
         self.assertEqual(len(written.output), 2)
         self.assertIn("the page could not be made", written.output[1])
 
+    def test_where_the_decision_could_not_be_had_a_wall_with_a_pattern_gives_its_owners_own_answer_for_that(self):
+        async def try_again(scope, receive, send):
+            await send({"type": "http.response.start", "status": 503, "headers": [(b"Cache-Control", b"public, max-age=60"), (b"retry-after", b"5")]})
+            await send({"type": "http.response.body", "body": b"try again in a moment"})
+
+        def down(scope):
+            raise RuntimeError("the store is down")
+
+        async def down_later(scope):
+            raise RuntimeError("the store is down")
+
+        async def never(scope):
+            await asyncio.sleep(3600)
+
+        single = r"^/orders/[^/]+$"
+        # A decision that failed, at once or when awaited, and one that
+        # did not come.
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            for failing in (down, down_later, never):
+                with self.subTest(failing):
+                    kept = Wall(site, match=single, allow=failing, undecided=try_again, patience=0.05)
+                    self.assertEqual(answer(asked(kept, "/orders/17")), (503, {"retry-after": "5", "cache-control": "private, no-store"}, b"try again in a moment"))
+        self.assertEqual(len(written.output), 3)
+        # One that was made, and was no: as for an order that is not there.
+        self.assertEqual(answer(asked(Wall(site, match=single, allow=nobody, undecided=try_again), "/orders/17"))[0], 404)
+        # Where that answer fails or sends nothing, the caller is kept out.
+        async def no_page(scope, receive, send):
+            raise RuntimeError("no page for it")
+
+        async def nothing_at_all(scope, receive, send):
+            return None
+
+        with self.assertLogs("site_paths", level="ERROR") as written:
+            for broken in (no_page, nothing_at_all):
+                with self.subTest(broken):
+                    status, headers, _ = answer(asked(Wall(site, match=single, allow=down, undecided=broken), "/orders/17"))
+                    self.assertEqual((status, headers["cache-control"]), (404, "private, no-store"))
+        self.assertEqual(len(written.output), 4)
+        # A websocket is closed all the same: the answer is a page.
+        with self.assertLogs("site_paths", level="ERROR"):
+            self.assertEqual(asked(Wall(site, match=single, allow=down, undecided=try_again), "/orders/17", kind="websocket"), [{"type": "websocket.close", "code": 1000}])
+        # It is for a wall with a pattern: under a part it would say
+        # that the part is kept. And it is an application.
+        with self.assertRaises(TypeError):
+            Wall(site, under="/admin", allow=nobody, undecided=try_again)
+        with self.assertRaises(TypeError):
+            Wall(site, match=single, allow=nobody, undecided="/try-again")
+
     def test_a_path_is_read_as_written_and_as_the_server_passes_it_on(self):
         kept = Wall(site, under="/admin", allow=nobody)
         # A server that says nothing of how the path was written.

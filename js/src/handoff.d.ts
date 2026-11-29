@@ -13,15 +13,24 @@ export interface Told {
 /** What is kept: everything under a path, or what fits a pattern. */
 export type Part = { under: string; match?: undefined } | { match: RegExp; under?: undefined };
 
+/**
+ * What is kept, with what a wall with a pattern may say of a decision that could not be had, since `allow` failed or
+ * was late: the answer for that, as a page that says to try again. Left out, such a caller is kept out, and the owner
+ * of a record is answered that it is not there. Under a part it would say that the part is kept, and is not taken.
+ */
+export type Kept<Answers> =
+  | { under: string; match?: undefined; undecided?: undefined }
+  | { match: RegExp; under?: undefined; undecided?: Answers };
+
 /** A part of a site that is kept from whoever the site does not let in. */
-export type WallSettings = Part & {
+export type WallSettings = Kept<(request: Request, told: Told) => Response | Promise<Response>> & {
   /** The site's own decision. Only `true` lets a caller in. */
   allow: (request: Request, told: Told) => unknown;
   /** What the site answers for a path it does not have. A bare 404 when left out. */
   missing?: (request: Request, told: Told) => Response | Promise<Response>;
-  /** Milliseconds `allow` may take before the caller is kept out. 3000 when left out. */
+  /** Milliseconds an awaited `allow` may take before the caller is kept out. 3000 when left out. */
   patience?: number;
-  /** Told of what went wrong in `allow` or `missing`. Left out, it is written with `console.error`. */
+  /** Told of what went wrong in `allow`, `missing` or `undecided`. Left out, it is written with `console.error`. */
   failed?: (error: unknown) => void;
   /**
    * For a hand-off: the path of the site's list at which the owner is told of a caller this wall keeps out.

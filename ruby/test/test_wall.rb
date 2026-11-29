@@ -90,6 +90,29 @@ class TestWall < Minitest::Test
     assert_equal [404, "", "10"], [status, body, headers["content-length"]]
   end
 
+  def test_where_the_decision_could_not_be_had_a_wall_with_a_pattern_gives_its_owners_own_answer_for_that
+    single = %r{\A/orders/[^/]+\z}
+    try_again = ->(_env) { [503, { "Cache-Control" => "public, max-age=60", "retry-after" => "5" }, ["try again in a moment"]] }
+    down = ->(_env) { raise "the store is down" }
+    kept = SitePaths::Wall.new(site, match: single, allow: down, undecided: try_again)
+    status, headers, body = asked(kept, "/orders/17")
+    assert_equal [503, "try again in a moment", "private, no-store", "5"], [status, body, headers["cache-control"], headers["retry-after"]]
+    assert_includes @errors.string, "the store is down"
+    assert_equal 0, @reached
+    # A decision that was made, and was no: as for an order that is not
+    # there.
+    assert_equal 404, asked(SitePaths::Wall.new(site, match: single, allow: NOBODY, undecided: try_again), "/orders/17").first
+    # Where that answer fails or is none, the caller is kept out.
+    [->(_env) { raise "no page for it" }, ->(_env) { "try again" }].each do |broken|
+      status, headers, = asked(SitePaths::Wall.new(site, match: single, allow: down, undecided: broken), "/orders/17")
+      assert_equal [404, "private, no-store"], [status, headers["cache-control"]]
+    end
+    # It is for a wall with a pattern: under a part it would say that
+    # the part is kept. And it is something to call.
+    assert_raises(ArgumentError) { SitePaths::Wall.new(site, under: "/admin", allow: NOBODY, undecided: try_again) }
+    assert_raises(ArgumentError) { SitePaths::Wall.new(site, match: single, allow: NOBODY, undecided: "/try-again") }
+  end
+
   def test_a_path_is_read_as_it_was_sent_and_as_the_server_passes_it_on
     kept = wall(under: "/admin")
     # A server that says nothing of how the path was written, and one

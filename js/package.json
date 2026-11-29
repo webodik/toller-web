@@ -1,6 +1,6 @@
 {
   "name": "site-paths",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "license": "Apache-2.0",
   "description": "Stop a site from telling strangers which private routes exist: a check of a deployment and a wall for its server. No dependencies.",
   "keywords": [

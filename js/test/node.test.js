@@ -156,6 +156,44 @@ test("on Node the site's own answer is kept from caches, and what goes wrong in 
   assert.deepEqual(told, ["the page could not be made", "the page could not be made later"]);
 });
 
+test("on Node the owner's answer for a decision that could not be had is written by the owner's own function, and kept by no cache", async (t) => {
+  const told = [];
+  const pages = {
+    "/orders/17": (request, response) => {
+      response.writeHead(503, { "Cache-Control": "public, max-age=60", "retry-after": "5" });
+      response.end("try again in a moment");
+    },
+    // One that fails before it has answered.
+    "/orders/18": () => {
+      throw new Error("no page for it");
+    },
+  };
+  const keep = walled({
+    match: /^\/orders\/[^/]+$/,
+    allow: (request) => {
+      if (request.headers["x-store"] === "down") throw new Error("the store is down");
+      return request.headers["x-signed-in-as"] === "its owner";
+    },
+    undecided: (request, response) => pages[request.url](request, response),
+    failed: (error) => told.push(error.message),
+  });
+  const server = createServer((request, response) => keep(request, response, () => response.end("the order")));
+  await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
+  t.after(() => new Promise((closed) => server.close(closed)));
+  const site = `http://127.0.0.1:${server.address().port}`;
+  const asked = async (path, headers) => {
+    const answer = await fetch(site + path, { headers });
+    return [answer.status, await answer.text(), answer.headers.get("cache-control")];
+  };
+  assert.deepEqual(await asked("/orders/17", { "x-signed-in-as": "its owner" }), [200, "the order", null]);
+  assert.deepEqual(await asked("/orders/17", {}), [404, "Not Found\n", "private, no-store"]);
+  assert.deepEqual(await asked("/orders/17", { "x-store": "down" }), [503, "try again in a moment", "private, no-store"]);
+  // Where the owner's function fails, the caller is kept out with the
+  // bare answer.
+  assert.deepEqual(await asked("/orders/18", { "x-store": "down" }), [404, "Not Found\n", "private, no-store"]);
+  assert.deepEqual(told, ["the store is down", "the store is down", "no page for it"]);
+});
+
 test("a wall that is mounted on a path, as Express mounts one, still reads the whole path", async (t) => {
   // Express gives a handler that is mounted on a path only the rest of
   // the path in `url`, and keeps the whole of it in `originalUrl`. A

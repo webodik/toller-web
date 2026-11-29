@@ -169,6 +169,7 @@ MIDDLEWARE = [
 | `match` | In place of `under`: a pattern for the paths to keep, such as `r"\.js\.map$"`. It is tried in either case, as a path is read. It is not cut short: a pattern that can take long on a long path is yours to avoid |
 | `allow` | Your decision. Only `True` lets a caller in: anything else, or an error, keeps the caller out. So does a decision that is awaited and does not come in three seconds. What went wrong is written to the logger `site_paths`, so that a mistake there does not keep your staff out unseen |
 | `missing` | What answers a caller who is kept out, in place of the plain `404`: your site's page for a path it does not have. For ASGI and WSGI an application, which a response of Starlette's or Werkzeug's is. It is given the request as it came, and is not your site: nothing that is kept out is passed on to it. Where it fails or sends nothing, the plain `404` is answered, and what went wrong is written as for `allow`. For Django: a function that returns the answer; left out, Django's own page for a missing path |
+| `undecided` | For a wall with `match`: what answers where your decision could not be had, since `allow` failed or was late, as a page that says to try again (`503`). For ASGI and WSGI an application, as `missing` is; for Django a function that is given the request and returns a response. Left out, such a caller is kept out as any other. Under a part it is refused: there it would say that the part is kept. Where it fails or answers nothing, the caller is kept out. Whatever answers, no cache may keep it |
 
 A wall cannot be made with no part or two, with a start or a pattern
 that names nothing, or with no `allow`: a wall that keeps nothing, or
@@ -262,17 +263,31 @@ and reads `environ["PATH_INFO"]`.
   answers of each; asked the first way, nothing showed
   ([measured](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md#a-record-that-belongs-to-somebody)).
   The check sees a fifth of a millisecond.
-- **A rule that is late is a no, where it is awaited.** With FastAPI
-  and Starlette a rule that is awaited and has not answered in three
-  seconds keeps the caller out, the record's owner among them: while
-  your store is slow, an owner is answered as for a record that is not
-  there. With Flask and Django the rule is called and waited for,
-  however long it takes. In our lab an attacker's slow statements held
-  a store for up to nine seconds at a time, and twelve of thirty asks
-  by owners for their own orders were answered as not there by a wall
-  that waits three seconds. What stopped it was the store: a
-  connection of its own for the route the statements came through,
-  and a limit of time for a statement
+- **A rule that fails or is late is a no, unless you say otherwise.**
+  A rule that raises keeps the caller out, the record's owner among
+  them, and so does one that is awaited and has not answered in three
+  seconds, with FastAPI and Starlette and with Django on ASGI. With
+  Flask, and Django on WSGI, the rule is called and waited for however
+  long it takes. So while your store is slow or down, an owner is
+  answered as for a record that is not there. `undecided` is your
+  answer for that in its place, a page that says to try again:
+
+  ```python
+  undecided=PlainTextResponse("Try again in a moment", status_code=503),
+  ```
+
+  It tells nothing of which records there are only where the rule
+  fails alike for a record that is there and one that is not, as a
+  rule does that asks the store one thing by the caller and the
+  number. A rule that fails for some records and not for others says
+  by that answer which they are. And where such a wall stands inside
+  a part that another wall keeps, have the part's wall asked first, so
+  that a stranger is kept out of the part before this rule is asked.
+  In our lab an attacker's slow statements held a store for up to nine
+  seconds at a time, and twelve of thirty asks by owners for their own
+  orders were answered as not there. What stopped it there was the
+  store: a connection of its own for the route the statements came
+  through, and a limit of time for a statement
   ([what a route for everybody may read](https://github.com/webodik/toller-web/tree/main/reader)).
 - **Whoever is signed out is answered as for a record that is not
   there,** and is not sent to sign in: an answer that says "sign in"
@@ -336,6 +351,14 @@ publishes. No cache or CDN was put in front. It reads a path by the same two
 lists that the JavaScript package beside it is held to.
 
 ## Changes
+
+**0.2.4.** A wall with a pattern may be given an answer for a decision
+that could not be had (`undecided`): where `allow` fails or is late,
+it is given in place of the answer that nothing is there, so that the
+owner of a record is not told that it is gone while the store is down.
+It is kept by no cache. Left out, a wall does as it did. The README
+says how a rule for a record asks its store, and where to read what
+else a route for everybody gives away.
 
 **0.2.3.** A wall's pattern is tried in either case. A path is read in
 small letters, so a pattern with a capital letter in it fitted nothing,

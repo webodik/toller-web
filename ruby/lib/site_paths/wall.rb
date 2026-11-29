@@ -25,6 +25,15 @@ module SitePaths
   # the bare 404 is answered, and what went wrong is written as for
   # `allow`.
   #
+  # `undecided` is for a wall with a pattern: a Rack application that
+  # answers where the decision could not be had, since `allow` failed,
+  # as a page that says to try again. Left out, such a caller is kept
+  # out as one who was not let in, and the owner of a record is answered
+  # that it is not there. It tells nothing of what is there only where
+  # `allow` fails alike for what is there and what is not. Under a part
+  # it would say that the part is kept, and is not taken. Where it fails
+  # or answers with no response, the caller is kept out.
+  #
   # Whatever answers, the answer says that no cache may keep it.
   class Wall
     # What every answer to a caller who is kept out says of caches,
@@ -35,22 +44,40 @@ module SitePaths
     # The wall's own answer for a caller who is kept out.
     NOTHING_THERE = "Not Found\n"
 
-    def initialize(app, allow:, under: nil, match: nil, missing: nil)
+    # What a decision is where it could not be had.
+    UNDECIDED = Object.new.freeze
+    private_constant :UNDECIDED
+
+    def initialize(app, allow:, under: nil, match: nil, missing: nil, undecided: nil)
       raise ArgumentError, "a wall needs the site's own decision of who is let in" unless allow.respond_to?(:call)
       unless missing.nil? || missing.respond_to?(:call)
         raise ArgumentError, "what answers a caller who is kept out is called, and is no path: a wall passes nothing that is kept out on to the site"
+      end
+
+      unless undecided.nil? || undecided.respond_to?(:call)
+        raise ArgumentError, "what answers where a wall's decision could not be had is called, and is no path"
+      end
+      if undecided && match.nil?
+        raise ArgumentError, "an answer for a decision that could not be had is for a wall with a pattern: under a part it would say that the part is kept"
       end
 
       @app = app
       @part = Part.new(under: under, match: match)
       @allow = allow
       @missing = missing
+      @undecided = undecided
     end
 
     def call(env)
-      return @app.call(env) if !@part.covers?(spellings(env)) || allows?(env)
+      return @app.call(env) unless @part.covers?(spellings(env))
 
-      status, headers, body = own_answer(env) || bare(env)
+      let_in = allows(env)
+      return @app.call(env) if true.equal?(let_in)
+
+      # A decision that could not be had is answered by the owner's own
+      # answer for that, where there is one and it answers.
+      answer = own_answer(env, @undecided, "what answers where a decision could not be had") if UNDECIDED.equal?(let_in)
+      status, headers, body = answer || own_answer(env, @missing, "what answers a caller who is kept out") || bare(env)
       # Whoever made the answer, no cache between may keep it.
       [status, headers.merge("cache-control" => KEPT_BY_NO_CACHE), body]
     end
@@ -79,27 +106,29 @@ module SitePaths
 
     # Asks the site's own decision. Only true itself lets a caller in,
     # and nothing that says it is equal to true.
-    def allows?(env)
+    # Whether the caller is let in: true, false, or that it could not
+    # be had.
+    def allows(env)
       true.equal?(@allow.call(env))
     rescue StandardError => failed
       report(env, failed)
-      false
+      UNDECIDED
     end
 
-    # What the site's own application answers a caller who is kept out
-    # with, where one is given and it answers as Rack asks: a status, the
-    # headers, and a body that is read piece by piece or called. The
-    # names of the headers are made small, as Rack asks them to be.
-    def own_answer(env)
-      return unless @missing
+    # What an application of the owner's answers with, where one is
+    # given and it answers as Rack asks: a status, the headers, and a
+    # body that is read piece by piece or called. The names of the
+    # headers are made small, as Rack asks them to be.
+    def own_answer(env, own, what)
+      return unless own
 
-      status, headers, body = answer = @missing.call(env)
+      status, headers, body = answer = own.call(env)
       if answer.is_a?(Array) && answer.size == 3 && status.is_a?(Integer) && status >= 100 && (body.respond_to?(:each) || body.respond_to?(:call))
         return [status, headers.to_h.transform_keys { |name| name.to_s.downcase }.except("cache-control"), body]
       end
 
       body.close if answer.is_a?(Array) && body.respond_to?(:close)
-      raise TypeError, "what answers a caller who is kept out answered with no response: #{answer.inspect[0, 80]}"
+      raise TypeError, "#{what} answered with no response: #{answer.inspect[0, 80]}"
     rescue StandardError => failed
       report(env, failed)
       nil

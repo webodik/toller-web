@@ -84,6 +84,9 @@ its query.
   an address of its own for a model, the key a request presents there
   and its body go along.
 - **For every other request, and for a caller a wall lets in:** nothing.
+- **For a caller of whom a wall's decision could not be had,** where
+  the wall has an answer of yours for that (`undecided`): nothing. A
+  customer whose store failed is no stranger.
 
 Nothing in this package's code, and nothing it sends or answers, names
 the service: a site that uses it says so nowhere.

@@ -42,6 +42,7 @@ const OF_THE_WAY = ["connection", "keep-alive", "transfer-encoding", "content-en
 // server's response as it is and is made into nothing of the
 // platform's on the way.
 const BY_THE_SITE = Symbol("the site's own answer for a path it does not have");
+const UNDECIDED_BY_THE_SITE = Symbol("the site's own answer for a decision that could not be had");
 const BARE = Symbol("a bare answer that nothing is there");
 function of_the_server(one) {
   const failed = one.failed ?? written;
@@ -52,6 +53,15 @@ function of_the_server(one) {
     patience: one.patience,
     failed,
     allow: (_asked, told) => one.allow(told.node.request, told.node.response),
+    // What is no function is the wall's to refuse.
+    undecided:
+      typeof one.undecided === "function"
+        ? (_asked, told) => {
+            told.node.undecided = one.undecided;
+            told.node.failed = failed;
+            return UNDECIDED_BY_THE_SITE;
+          }
+        : one.undecided,
     missing: one.missing
       ? (_asked, told) => {
           told.node.missing = one.missing;
@@ -192,19 +202,21 @@ export function handed({ behind, walls = [], ...settings }) {
       answer = null;
     }
     if (answer === null) return next();
-    if (answer === BY_THE_SITE) return by_the_site(told, request, response);
+    if (answer === UNDECIDED_BY_THE_SITE) return by_the_site(told.node.undecided, told, request, response);
+    if (answer === BY_THE_SITE) return by_the_site(told.node.missing, told, request, response);
     if (answer === BARE) return nothing_there(request, response);
     write(answer, request, response);
   };
 }
 
-// Has the site's own function answer that nothing is there. Should it
-// fail before it has answered, at once or later, a bare answer says so,
-// and what went wrong is told.
-async function by_the_site(told, request, response) {
+// Has the site's own function answer: that nothing is there, or that a
+// decision could not be had. Should it fail before it has answered, at
+// once or later, a bare answer says that nothing is there, and what
+// went wrong is told.
+async function by_the_site(answers, told, request, response) {
   uncached(response);
   try {
-    await told.node.missing(request, response);
+    await answers(request, response);
   } catch (error) {
     try {
       told.node.failed(error);
@@ -226,7 +238,8 @@ export function walled(settings) {
       return nothing_there(request, response);
     }
     if (answer === null) return next();
-    if (answer === BY_THE_SITE) return by_the_site(told, request, response);
+    if (answer === UNDECIDED_BY_THE_SITE) return by_the_site(told.node.undecided, told, request, response);
+    if (answer === BY_THE_SITE) return by_the_site(told.node.missing, told, request, response);
     nothing_there(request, response);
   };
 }
