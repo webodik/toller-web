@@ -35,6 +35,23 @@ test("a request for one of the site's paths is answered from the address, and an
   assert.equal(there.came.length, asked);
 });
 
+test("the address may be written with slashes at its end, and is read in the time its length takes", async (t) => {
+  const there = await elsewhere(LIST, { "/.env": { status: 200, body: "APP_ENV=production\n" } });
+  t.after(there.close);
+  const handle = handoff({ host: `${there.host}//`, key: KEY });
+  const file = await handle(get("/.env"), from("203.0.113.7"));
+  assert.equal(file?.status, 200);
+  await file.text();
+  assert.equal(there.came.at(-1).url, "/.env");
+  // A long run of slashes that is not at the end costs a regular
+  // expression which looks for them at the end the square of its
+  // length: a hundred thousand of them took seconds.
+  const began = performance.now();
+  handoff({ host: `https://paths.site.invalid${"/".repeat(100_000)}x`, key: KEY });
+  const took = performance.now() - began;
+  assert.ok(took < 1000, `the address took ${took.toFixed(0)} ms to read`);
+});
+
 test("of a request that is passed on, only what says who asks and what for leaves the site", async (t) => {
   const there = await elsewhere(LIST, {
     "/.env": { status: 200, body: "x" },

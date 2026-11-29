@@ -288,6 +288,40 @@ test("one route among many that tells is not hidden by the others", async (t) =>
   assert.deepEqual(said(found, "fail"), ["to a stranger the answers tell that /admin/part5 is there: 401 there, 404 at the names beside it that are not"]);
 });
 
+test("what an owner writes is read in the time its length takes, and a made-up name ends as the route beside it does", async (t) => {
+  // Every path the check asks for.
+  const asked = [];
+  const here = await site({ answer: (request) => (asked.push(request.url.split("?")[0]), false) });
+  t.after(here.close);
+  // The deployment and the part may be written with slashes at their
+  // end. Not every route named here is one the site has: what is
+  // looked at is the names that are made up beside each.
+  await check({ url: `${here.url}//`, under: "/admin//", has: [...ROUTES, "/admin/archive.tar.gz", "/admin/v1.2-beta.json", "/admin/notes."], rounds: 2, timing: "off", also: [] });
+  assert.deepEqual(asked.filter((path) => path.startsWith("//")), []);
+  for (const ending of ["", "\\.csv", "\\.tar\\.gz", "\\.json"]) {
+    const made_up = new RegExp(`^/admin/[a-z]{9}${ending}$`);
+    assert.ok(asked.some((path) => made_up.test(path)), `no made-up name ends as ${ending}: ${[...new Set(asked)].join(" ")}`);
+  }
+  assert.deepEqual(asked.filter((path) => /^\/admin\/[a-z]{9}\.$/.test(path)), []);
+
+  // A long run of slashes or of dots that is not at an end costs a
+  // regular expression which looks for them at the end the square of
+  // its length: a hundred thousand of them took seconds. Nothing an
+  // owner writes is to cost that.
+  const long = 100_000;
+  const quickly = async (written) => {
+    const began = performance.now();
+    await assert.rejects(check({ rounds: 2, timing: "off", also: [], ...written }));
+    const took = performance.now() - began;
+    assert.ok(took < 2000, `${Object.keys(written).join(", ")} took ${took.toFixed(0)} ms to read`);
+  };
+  // Neither names a route of the part, which is found before anything is asked.
+  await quickly({ url: `http://127.0.0.1:9${"/".repeat(long)}x`, under: "/admin", has: ["/elsewhere"] });
+  await quickly({ url: "http://127.0.0.1:9", under: `${"/".repeat(long)}x`, has: ["/elsewhere"] });
+  // Nothing answers at this address: the names are made up before it is asked.
+  await quickly({ url: "http://127.0.0.1:9", under: "/admin", has: [`/admin/${".".repeat(long)}!`] });
+});
+
 test("a caller who is only sent to sign in is not taken for one who is answered", async (t) => {
   // What the staff and the customer send has run out: the site sends
   // both to its sign-in page, and says there where they came from and

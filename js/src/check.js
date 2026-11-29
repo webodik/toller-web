@@ -49,6 +49,8 @@
 // thousands of times may still measure; and what a caller could learn
 // from anything it did not fetch.
 
+import { without_slashes_at_the_end } from "./shared.js";
+
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 // What a site gives to whoever asks, beside its pages: what it tells
 // crawlers, and where frameworks publish the list of an interface's
@@ -78,8 +80,18 @@ function made_up(length = 9) {
 // and with the same ending.
 function beside(path) {
   const at = path.lastIndexOf("/");
-  const ending = path.slice(at + 1).match(/\.[a-z0-9.]+$/i)?.[0] ?? "";
-  return `${path.slice(0, at + 1)}${made_up()}${ending}`;
+  return `${path.slice(0, at + 1)}${made_up()}${ending_of(path.slice(at + 1))}`;
+}
+
+// The ending of a name: from the first of its dots that only letters,
+// digits and dots follow, where something does follow it. It is found
+// from the end, in one pass: a regular expression for it reads a run of
+// dots that is not an ending again from every dot in it.
+function ending_of(name) {
+  let from = name.length;
+  while (from > 0 && /[a-z0-9.]/i.test(name[from - 1])) from -= 1;
+  const dot = name.indexOf(".", from);
+  return dot >= 0 && dot < name.length - 1 ? name.slice(dot) : "";
 }
 
 function header_of(line, what) {
@@ -154,8 +166,8 @@ export async function check({
   if (!url || !under || !Array.isArray(has) || has.length === 0) {
     throw new TypeError("the check needs the deployment, the start of the part that is kept, and a route of it that is there");
   }
-  const base = url.replace(/\/+$/, "");
-  const start = under.replace(/\/+$/, "");
+  const base = without_slashes_at_the_end(url);
+  const start = without_slashes_at_the_end(under);
   for (const path of has) {
     if (path !== start && !path.startsWith(start + "/")) throw new TypeError(`${path} is not under ${under}`);
   }

@@ -325,8 +325,13 @@ been run on a runtime other than Node.js.
 **0.1.7.** Where a caller you named is sent to sign in, the check
 writes the path it was sent to and not what follows the path: the
 address of a sign-in may hold what is one caller's own, and what the
-check writes may be read by more than you. Nothing of the walls or the
-hand-off has changed.
+check writes may be read by more than you.
+
+What you give the check and the hand-off, the deployment, the part, a
+route and the address, is read in the time its length takes. A long
+run of slashes in one, or of dots in a route's name, took the square
+of it: seconds for a hundred thousand. No request reached that
+reading. What the walls and the hand-off keep and answer is the same.
 
 **0.1.6.** A way past a wall on Node is closed. A server may be asked
 with the whole address, as a proxy is: `GET

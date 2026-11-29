@@ -31,7 +31,7 @@
 // (`wall`, below). It is decided here, by the site's own function, and
 // depends on nothing elsewhere.
 
-import { KEPT_BY_NO_CACHE, written } from "./shared.js";
+import { KEPT_BY_NO_CACHE, without_slashes_at_the_end, written } from "./shared.js";
 
 const LIST_PATH = "/_edge/v1/paths";
 // An owner's check of the hand-off asks a path with a word in this
@@ -351,7 +351,7 @@ export function wall(settings) {
 // has gone out.
 export function handoff({ host, key, visitor, fetch = globalThis.fetch, every = 60_000, patience = 3_000, rest = 10_000, failed = () => {}, walls = [] }) {
   if (!host || !key) throw new TypeError("the hand-off needs the address it was given and the site's key");
-  const base = host.replace(/\/+$/, "");
+  const base = without_slashes_at_the_end(host);
   const kept = walls.map(walled);
   let list = null;
   let asked = -Infinity;

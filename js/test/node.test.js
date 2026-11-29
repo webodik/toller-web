@@ -13,6 +13,9 @@ async function site(settings) {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       response.setHeader("x-powered-by", "the site");
+      // What it says back of the request is text, and is said to be: no
+      // browser is to read it as a page.
+      response.setHeader("content-type", "text/plain; charset=utf-8");
       response.end(`site ${request.method} ${request.url} ${Buffer.concat(chunks).toString()}`);
     }),
   );
@@ -189,7 +192,13 @@ test("a route with a parameter in it is not reached past a wall by dots in the p
   // A wall that resolved the dots first would read `/users`, which is
   // outside its part, and let the caller through to that route.
   const keep = walled({ under: "/admin", allow: () => false });
-  const server = createServer((request, response) => keep(request, response, () => response.end(`the site at ${request.url}`)));
+  const server = createServer((request, response) =>
+    keep(request, response, () => {
+      // What it says back of the request is text, and is said to be.
+      response.setHeader("content-type", "text/plain; charset=utf-8");
+      response.end(`the site at ${request.url}`);
+    }),
+  );
   await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
   t.after(() => new Promise((closed) => server.close(closed)));
   // Sent as written: `fetch` would resolve the dots before sending.
