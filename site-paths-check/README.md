@@ -1,25 +1,25 @@
 # site-paths-check
 
-This package checks nothing. It holds a name.
+This package checks nothing. It only reserves a name.
 
 `site-paths-check` is a command of the package
-[`site-paths`](https://www.npmjs.com/package/site-paths), which asks a
-deployment whether its answers tell a private route that is there from
-a name that is not:
+[`site-paths`](https://www.npmjs.com/package/site-paths). It asks a
+deployment from outside whether its answers give private routes away:
 
 ```sh
 npx -p site-paths site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
-Whoever leaves out `-p site-paths` asks npm for a package named as the
-command is. That is this one, so that it is nobody else's: a check is
-given the address of a deployment, and may be given a session of its
-staff. Run by mistake, it says where the check is and ends with **2**,
-as a check that could not be made does, so that it is never taken for
-one that passed.
+If you leave out `-p site-paths`, npm looks for a package with the
+command's own name. That is this package. We hold the name so nobody
+else can: the check is given a deployment's address, and may be given a
+staff session.
 
-[The check](https://github.com/webodik/toller-web/tree/main/js#the-check)
-is described with the package it is in.
+Run by mistake, it prints where the real check is and exits with **2**,
+the code for "could not check", so it is never mistaken for a check
+that passed.
+
+[The check: how to run it and what it tests](https://github.com/webodik/toller-web/blob/main/docs/check.md).
 
 ## License
 

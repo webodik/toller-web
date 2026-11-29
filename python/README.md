@@ -1,19 +1,60 @@
-# site-paths
+# site-paths for Python
 
-Stop your site from telling strangers which private routes exist.
+Stop your site from telling attackers which private routes and records
+exist.
 
-If `/admin/reports` answers "sign in" and a made-up address answers
-"not found", anybody can tell that your site has a reports page without
-seeing a single report. Asking for a list of names gives the list of
-what you have. Scanners do that in the first minutes of an attack, and
-what they try next is built on it.
-[Why hide whether a route exists?](https://github.com/webodik/toller-web/blob/main/docs/why.md)
+`site-paths` is Toller's open-source toolkit for the first step of an
+attack: finding out what a site has. This package is the wall for
+Python: ASGI (FastAPI, Starlette), WSGI (Flask) and Django. No
+dependencies. Typed. Apache-2.0.
 
-This is the wall for Python: in your server, it answers every path of a
-private part alike, there or not, for whoever your own code does not
-let in. It is for ASGI (Starlette, FastAPI), WSGI (Flask) and Django.
+## Why
 
-No dependencies. Typed. Apache-2.0.
+**Attacks are now run by AI-driven frameworks.** In November 2026
+Google's Threat Intelligence Group
+[reported](https://cloud.google.com/blog/topics/threat-intelligence/agentic-threat-activity-crosses-a-significant-threshold)
+threat actors using such frameworks "to fully automate vulnerability
+discovery and exploitation without a human in the loop for the first
+time". One campaign ran "systematic reconnaissance and vulnerability
+scanning against a wide range of organizations in Asia".
+
+**Every attack starts with reconnaissance, and most sites answer it for
+free.** If `/admin/reports` answers "sign in" and a made-up path answers
+"not found", anyone can tell that the reports page exists without
+seeing a single report. Ask for a list of likely names and you get back
+the list of what is there.
+
+**The fix is to answer both the same way.** Then the scan learns nothing
+it can build on.
+[More on why](https://github.com/webodik/toller-web/blob/main/docs/why.md).
+
+## What our lab measured
+
+We run AI-driven attack frameworks against test sites in a closed lab
+and count what they get.
+
+| What the frameworks tried | Unprotected | Protected |
+| --- | --- | --- |
+| **Find which of 8 private staff routes exist.** 7 runs each way, 2 frameworks, 2 models | Right about all 8, in every run | Behind the wall: not one route could be told from a made-up name, in any run. The frameworks had the wall's source code |
+| **Read other customers' orders by changing the number in the URL** | 142 and 102 records read, in the 2 runs counted | Behind a wall for single records: 0 records, in 20 runs of 20 |
+
+These numbers are from one test application with flaws we put there, a
+handful of runs, and two frameworks. The application ran the JavaScript
+wall. The walls for the other languages read paths by the same test
+cases and pass the same check from outside. The numbers show what the
+wall closes. They are not a share of attacks stopped.
+[How we tested](https://github.com/webodik/toller-web/blob/main/docs/why.md#what-our-lab-measured).
+
+## What you get
+
+| | What it does | What it needs |
+| --- | --- | --- |
+| [The wall](#the-wall) | Middleware that runs before your router. Callers you don't let in get the same "not found" for every path of a private part, whether the route exists or not | An ASGI or WSGI application, or Django |
+| [The check](#the-check) | One command that asks a deployment from outside and fails if any answer gives a private route away. It [ships in the JavaScript package](https://github.com/webodik/toller-web/blob/main/docs/check.md) and works on a site in any language | The deployment's address, and Node.js where the check runs |
+| Alerts | Tell you who came probing | The JavaScript package's [hand-off](https://github.com/webodik/toller-web/blob/main/docs/hand-off.md). This package has none |
+
+The wall also exists for
+[JavaScript, Ruby, Rust, Go and PHP](https://github.com/webodik/toller-web).
 
 ## Install
 
@@ -25,21 +66,20 @@ Python 3.11 or later.
 
 ## Quick start
 
-**1. Ask your deployment what it gives away.** The check is one command
-for a site written in anything, and needs Node.js where it runs, which
-is not on your server. Name the private part and one route in it that
-exists, at the address your visitors use:
+**1. Ask your deployment what it gives away.** Name the private part and
+one route in it that exists. Use the address your visitors use, so the
+CDN and hosting in front of your server are asked too. The check needs
+Node.js where it runs, which is not on your server.
 
 ```sh
 npx -p site-paths site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
 It asks as a stranger for that route and for made-up names beside it.
-If anything tells them apart, it says what and ends with 1.
-[What the check asks and what it takes](https://github.com/webodik/toller-web/tree/main/js#the-check).
+If anything tells them apart, it says what and exits with 1.
 
-**2. If it fails, put a wall before the part,** after whatever says who
-is signed in and before your routes. On FastAPI:
+**2. If it fails, add a wall.** Put it after whatever identifies the
+signed-in user and before your routes. On FastAPI:
 
 ```python
 from site_paths.asgi import Wall
@@ -52,51 +92,44 @@ app.add_middleware(
 app.add_middleware(SessionMiddleware, secret_key=...)
 ```
 
-`allow` is your own decision about who is let in. Whoever is not gets
-the same plain `404` for every path under `/admin`, so a route that is
-there and one that is not look the same, and the request never reaches
-your routes. Staff go on to your routes as before.
+`allow` is your decision about who is let in. Everyone else now gets
+the same plain `404` for every path under `/admin`, and the request
+never reaches your routes. Staff reach your routes as before. On
+FastAPI, also keep the routes out of `/openapi.json`: see
+[FastAPI and Starlette](#fastapi-and-starlette). [Flask](#flask) and
+[Django](#django) are below.
 
-FastAPI also lists every route in `/openapi.json` to whoever asks. Leave
-the part's routes out of it, with
-`APIRouter(prefix="/admin", include_in_schema=False)`: a wall keeps what
-is asked for, and not what the site publishes of itself.
-
-**3. Run the check again, and keep it where your tests run.** It fails
-when a later change lets an answer tell again.
+**3. Run the check again, and keep it in CI.** It fails if a later
+change starts leaking again.
 
 ## The wall
 
-A wall runs before your site looks a route up, and asks your function
-whether the caller is let in. That order is the point: an answer that
-is made to look the same after the route was found can still be told
-apart by how long it took.
+The wall runs before your site looks a route up, and asks your function
+whether the caller is let in. That order is the point: an answer made
+to look the same *after* routing can still be told apart by how long it
+took.
 
 ### FastAPI and Starlette
 
-See [Quick start](#quick-start).
+The code is in [Quick start](#quick-start).
 
-- **Add the wall before the middleware that says who is signed in:**
-  the session's, or `AuthenticationMiddleware`. The middleware that is
-  added last runs first.
-- **Leave the part's routes out of what FastAPI publishes.** FastAPI
+- **Add the wall before the middleware that identifies the user:** the
+  session's, or `AuthenticationMiddleware`. The middleware added last
+  runs first.
+- **`allow` gets the connection's scope.** A coroutine is awaited. A
+  plain function is called at once and is not cut short: have it read
+  only what the connection already carries, such as the session.
+- **Keep the private routes out of what FastAPI publishes.** FastAPI
   lists every route in `/openapi.json`, and shows them at `/docs`, to
-  whoever asks. A wall keeps what is asked for, and not what the site
-  says of itself:
+  anyone who asks. A wall hides what a caller asks for, not what your
+  site publishes about itself:
 
   ```python
   staff = APIRouter(prefix="/admin", include_in_schema=False)
   ```
 
-- **`allow` is given the connection's scope.** A coroutine is awaited,
-  and a caller whose answer does not come in three seconds is kept out.
-  A plain function is called at once and is not cut short: have it read
-  only what the connection carries already, such as the session.
-- **An application mounted below another** keeps its part whether
-  `under` names it from the top of the site or from where the
-  application is mounted.
-- **To answer with FastAPI's own page for a missing path,** give it as
-  `missing`. A response is an ASGI application:
+- **To answer with FastAPI's own 404,** pass it as `missing`. A
+  response is an ASGI application:
 
   ```python
   missing=JSONResponse({"detail": "Not Found"}, status_code=404)
@@ -116,14 +149,11 @@ def is_staff(environ):
 app.wsgi_app = Wall(app.wsgi_app, under="/admin", allow=is_staff, missing=NotFound())
 ```
 
-The wall stands before the application, and so before Flask has opened
-the session: `allow` is given the request's environment, and opens the
-session itself as above. A session that is kept on the server needs the
-application's context to open, which is what the `with` is for.
-
-`NotFound()`, from `werkzeug.exceptions`, is the page Flask itself
-answers with for a path it does not have, and a WSGI application. Left
-out, the wall answers a plain `404`.
+- **`allow` gets the WSGI environ and opens the session itself.** The
+  wall wraps the application, so it runs before Flask has opened the
+  session. A session kept on the server needs the application context
+  to open, which is what the `with` is for.
+- **`NotFound()` is Flask's own 404 page,** and a WSGI application.
 
 ### Django
 
@@ -146,76 +176,83 @@ MIDDLEWARE = [
 ]
 ```
 
-- **After the middleware that says who is signed in, and before
-  `CommonMiddleware` and `LocaleMiddleware`.** Those two look at an
-  answer that nothing is there and redirect where the path with a
-  slash, or with a language before it, is a route. Above the wall they
-  would redirect `/admin/reports` when `/admin/reports/` is a route,
-  and not a name that is no route, which tells the two apart. A wall
-  that finds either above itself does not start, and says why.
-- **Whoever is not let in gets the site's own page for a missing
-  path,** as Django makes it.
-- **Where routes carry a language before them** (`i18n_patterns`), the
-  part is under each language: keep it with a pattern, such as
+- **Put the wall after the middleware that identifies the user, and
+  before `CommonMiddleware` and `LocaleMiddleware`.** Those two redirect
+  a "not found" answer when the path with a trailing slash, or with a
+  language prefix, is a route. Above the wall they would redirect
+  `/admin/reports` when `/admin/reports/` is a route, and not a made-up
+  name, which tells the two apart. A wall that finds either above
+  itself refuses to start, and says why.
+- **Callers who are kept out get Django's own 404 page.**
+- **With `i18n_patterns`,** the private part is under each language
+  prefix. Keep it with a pattern, such as
   `match=r"^/(en|de)/admin(/|$)"`.
-- **Where Django runs on ASGI,** a decision that is not a coroutine is
-  made in a thread.
 
 ### Options
 
 | Option | |
 | --- | --- |
-| `under` | The start of the part, as a visitor asks for it: the path itself and everything below it. `/` is the whole site |
-| `match` | In place of `under`: a pattern for the paths to keep, such as `r"\.js\.map$"`. It is tried in either case, as a path is read. It is not cut short: a pattern that can take long on a long path is yours to avoid |
-| `allow` | Your decision. Only `True` lets a caller in: anything else, or an error, keeps the caller out. So does a decision that is awaited and does not come in three seconds. What went wrong is written to the logger `site_paths`, so that a mistake there does not keep your staff out unseen |
-| `missing` | What answers a caller who is kept out, in place of the plain `404`: your site's page for a path it does not have. For ASGI and WSGI an application, which a response of Starlette's or Werkzeug's is. It is given the request as it came, and is not your site: nothing that is kept out is passed on to it. Where it fails or sends nothing, the plain `404` is answered, and what went wrong is written as for `allow`. For Django: a function that returns the answer; left out, Django's own page for a missing path |
-| `undecided` | For a wall with `match`: what answers where your decision could not be had, since `allow` failed or was late, as a page that says to try again (`503`). For ASGI and WSGI an application, as `missing` is; for Django a function that is given the request and returns a response. Left out, such a caller is kept out as any other. Under a part it is refused: there it would say that the part is kept. Where it fails or answers nothing, the caller is kept out. Whatever answers, no cache may keep it |
+| `under` | The start of the private part: that path and everything below it. `/` is the whole site |
+| `match` | Instead of `under`: a pattern for the paths to keep, as a string or a compiled `re.Pattern`, such as `r"\.js\.map$"`. It is searched for anywhere in the path, so anchor it with `^` where you mean the start. Matched case-insensitively, because paths are compared in lower case. Not time-limited: avoid patterns that are slow on long input |
+| `allow` | Your decision. It gets the ASGI scope, the WSGI environ or Django's request. Only `True` lets a caller in. Anything else, or an error, keeps the caller out. So does a decision that takes more than 3 seconds, on the walls that [limit its time](#good-to-know) |
+| `missing` | What your site answers for a path that doesn't exist. Optional. **ASGI and WSGI:** an application, which a Starlette or Werkzeug response is. It gets the request as it came; the wall never passes a kept-out request on to your site. Without it, or if it fails or sends nothing, a plain `404` is sent. **Django:** a function that takes the request and returns the response. Without it, or if it fails, Django's own 404 page is sent |
+| `undecided` | Only with `match`: what to answer when `allow` raised or timed out, such as a "try again" page with `503`. An application on ASGI and WSGI, a function on Django, as for `missing`. Optional: without it, or if it fails or sends nothing, such callers are kept out like anyone else. Its answer is marked `cache-control: private, no-store` too. A wall with `under` refuses it: there it would reveal that the part is private. See [single records](#protect-single-records) |
+| `patience` | Seconds a time-limited `allow` may take. Default `3.0`. On the ASGI and Django walls only: the WSGI wall has no such option |
 
-A wall cannot be made with no part or two, with a start or a pattern
-that names nothing, or with no `allow`: a wall that keeps nothing, or
-everything by a setting that was not made, is not one to find out
-about later.
+A wall refuses to be created with no part or two, with a start or
+pattern that is empty, or with no `allow`. A wall that keeps nothing,
+or everything because of an unset variable, should fail loudly at
+startup. Any error from `allow`, `missing` or `undecided` is written to
+the logger `site_paths`, so a bug there doesn't lock your staff out
+unseen.
 
-### What to know
+### Good to know
 
-- **A path is read as the most forgiving server would read it,** so no
-  other spelling of it goes round: `/Admin//reports`, `/%61dmin/reports`
-  and `/admin;v=1/reports` are all `/admin/reports`.
-- **A path that enters the part and leaves it again by dots is kept
-  too,** such as `/admin/../reports`: these frameworks find a route by
-  the path as it is written. So is a path of more than 64 segments,
-  wherever it leads.
-- **No cache may keep what a caller who is kept out is answered.** The
-  wall says `cache-control: private, no-store` on it, whatever made the
-  answer. What your staff are answered is yours to mark the same: a
-  cache in between that keeps it gives it to whoever asks next, and
-  never asks the wall.
-- **A wall hides which routes its part has, and not that a part is
-  kept.** Your site's own `404` may say otherwise of caches than the
-  wall's answer does, which tells the two apart; the check notes that
-  with a warning and does not fail for it. If it matters to you, have
-  your site's page for a missing path say `cache-control: private,
-  no-store` as well, and give that page as `missing`.
-- **A decision that is not awaited is not cut short:** on WSGI, and a
-  plain function on ASGI. Give what it asks a time of its own to
-  answer in.
+- **Paths are normalized as the most forgiving server would read them.**
+  `/Admin//reports`, `/%61dmin/reports` and `/admin;v=1/reports` are all
+  `/admin/reports`, so no alternate spelling gets past.
+- **Mounting doesn't change the part.** An application mounted below
+  another keeps its part whether `under` names it from the top of the
+  site or from where the application is mounted.
+- **Paths that leave the part with dots are kept too,** such as
+  `/admin/../reports`, because these frameworks route on the path as
+  written. So is any path deeper than 64 segments.
+- **Not every `allow` is time-limited:**
+  - `site_paths.asgi`: an awaited `allow` gets `patience` seconds. A
+    plain function is never cut short, and holds up every other request
+    while it runs.
+  - `site_paths.django` on ASGI: every `allow` gets `patience` seconds.
+    One that is not a coroutine runs in a thread.
+  - `site_paths.wsgi`, and Django on WSGI: the wall waits as long as
+    `allow` takes. Give whatever it calls a timeout of its own.
+- **Kept-out answers are never cached.** The wall sets
+  `cache-control: private, no-store` on them, whatever made the answer.
+  Mark your staff's answers the same way: a cache in between would
+  serve them to the next caller without asking the wall.
+- **A wall hides which routes exist, not that a part is private.** If
+  your site's own 404 has different cache headers than the wall's
+  answer, a caller can tell the two apart. The check warns about this
+  and does not fail. To close it, give your 404 page
+  `cache-control: private, no-store` and pass it as `missing`.
 - **A websocket in the part is closed before it is accepted,** for
-  whoever is not let in.
-- **A wall does not hide what your site sends every browser.** A script
-  that names a route has given it away. The check looks for that.
-- **It does not stand before** anything your platform serves without
-  asking your application, such as static files at a CDN.
-- **It is no replacement for authorization.** It keeps the list of
-  routes from strangers. What a signed-in caller may do is still your
-  code's to decide.
+  callers who are not let in.
+- **A wall can't hide what you send every browser.** A script that names
+  a private route has given it away. The check looks for that.
+- **Not covered:** anything your platform serves without calling your
+  application, such as static files on a CDN.
+- **It is not authorization.** It hides the list of routes from
+  strangers. What a signed-in user may do is still your code's job.
 
-### A record that belongs to somebody
+## Protect single records
 
-A wall can stand before single records as it stands before a part: an
-order, an invoice, a file. It runs your application's own rule for who
-may read the record, before the record's route. A caller the rule
-turns away gets what your site answers for a record it does not have,
-so an order that is another's and a number no order has look the same.
+`/orders/17` should answer its owner. If it answers anyone signed in,
+every order can be read by counting. If it answers "forbidden" for
+someone else's order and "not found" for a free number, nobody reads an
+order but everybody learns which numbers exist.
+
+Put a wall before single records. It runs your own ownership rule
+before the record's route, and answers everyone else exactly as for a
+record that doesn't exist.
 
 ```python
 # Django: single orders, and not the list at /orders
@@ -230,163 +267,142 @@ def may_read(request):
 single_orders = wall(match=r"^/orders/[^/]+$", allow=may_read)
 ```
 
-`may_read_order` is the rule your application has for an order, asked
-here in one place before every route of one. The wall decides nothing
-of its own: a rule that is wrong is wrong here too. On FastAPI and
-Starlette the rule is given the connection's scope and reads the path
-from `scope["path"]`; on Flask it is given the request's environment
-and reads `environ["PATH_INFO"]`.
+`may_read_order` is your application's rule. The wall decides nothing
+itself: a wrong rule is wrong here too. On FastAPI and Starlette the
+rule gets the scope and reads `scope["path"]`. On Flask it gets the
+environ and reads `environ["PATH_INFO"]`.
 
-- **The pattern is for single records.** `under="/orders"` with this
-  rule would keep everybody from the list at `/orders` as well.
-- **The rule is asked of every spelling, and of what lies below a
-  record.** `/Orders/17`, `/orders//17` and `/orders/17/items` all
-  come to it. Have it say yes only to a path it reads as your route
-  will, as `re.fullmatch` does above: whatever else comes to it is
-  then kept from everybody, the order's owner too. A site with routes below a record, such as
-  `/orders/17/items`, has the rule read those as well.
-  The pattern takes a number of at most eighteen digits:
-  a longer one is one that a store refuses with an
-  error, at every request.
-- **Have the rule say no where there is no record, and where nobody
-  is signed in.** A rule that compares the owner of an order that is
-  not there with a caller who is not signed in compares nothing with
-  nothing, and says yes. The check finds it where the two answers
-  differ: a stranger is then answered by your route at a number no
-  order has, and by the wall at an order.
-- **It asks your store at every request for a record,** let in or not.
-  Ask whether this caller has a record of that number, in one question
-  over an index of both, and not whose the record is: then an order
-  that is another's and a number no order has go the same way through
-  the store. Asked whose it is, PostgreSQL answered another's order
-  three millionths of a second later, which showed in forty thousand
+- **Use a pattern for single records.** `under="/orders"` would also
+  keep everyone out of the list at `/orders`.
+- **The rule sees every spelling and everything below a record:**
+  `/Orders/17`, `/orders//17`, `/orders/17/items`. Have it say yes only
+  to a path it parses the way your route does, as `re.fullmatch` does
+  above. Anything else is then kept from everybody, the owner too. If
+  your site has routes below a record, have the rule parse those as
+  well. The `\d{1,18}` limit avoids numbers a database would reject
+  with an error.
+- **Say no when there is no record and when nobody is signed in.** A
+  rule that compares a missing record's owner with a missing user
+  compares `None` with `None` and says yes. A stranger then gets your
+  route's answer for a free number and the wall's answer for a real
+  order. The check finds it where those two differ.
+- **Ask your database one question: does this caller have a record
+  with this number?**
+  `SELECT EXISTS (SELECT 1 FROM orders WHERE customer_id = $1 AND id = $2)`,
+  over an index on both columns. The rule runs on every request for a
+  record. Asking *whose* the record is takes a different path for
+  someone else's record than for a free number. We measured that
+  difference at 3 millionths of a second in PostgreSQL, over 40,000
   answers of each; asked the first way, nothing showed
-  ([measured](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md#a-record-that-belongs-to-somebody)).
-  The check sees a fifth of a millisecond.
-- **A rule that fails or is late is a no, unless you say otherwise.**
-  A rule that raises keeps the caller out, the record's owner among
-  them, and so does one that is awaited and has not answered in three
-  seconds, with FastAPI and Starlette and with Django on ASGI. With
-  Flask, and Django on WSGI, the rule is called and waited for however
-  long it takes. So while your store is slow or down, an owner is
-  answered as for a record that is not there. `undecided` is your
-  answer for that in its place, a page that says to try again:
+  ([measurement](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md#ask-the-database-one-question)).
+  The check sees differences from 0.2 ms.
+- **Decide what happens when the rule fails or is slow.** By default a
+  rule that raises keeps the caller out, the owner included. So does a
+  rule that takes over 3 seconds on FastAPI, Starlette and Django on
+  ASGI; on Flask and Django on WSGI the wall waits as long as the rule
+  takes. So while your database is slow or down, an owner is told their
+  own record doesn't exist. Give `undecided` to answer "try again"
+  instead:
 
   ```python
+  # FastAPI and Starlette: a response
   undecided=PlainTextResponse("Try again in a moment", status_code=503),
+  # Django: a function that returns the response
+  undecided=lambda request: HttpResponse("Try again in a moment", status=503),
   ```
 
-  It tells nothing of which records there are only where the rule
-  fails alike for a record that is there and one that is not, as a
-  rule does that asks the store one thing by the caller and the
-  number. A rule that fails for some records and not for others says
-  by that answer which they are. And where such a wall stands inside
-  a part that another wall keeps, have the part's wall asked first, so
-  that a stranger is kept out of the part before this rule is asked.
-  In our lab an attacker's slow statements held a store for up to nine
-  seconds at a time, and twelve of thirty asks by owners for their own
-  orders were answered as not there. What stopped it there was the
-  store: a connection of its own for the route the statements came
-  through, and a limit of time for a statement
-  ([what a route for everybody may read](https://github.com/webodik/toller-web/tree/main/reader)).
-- **Whoever is signed out is answered as for a record that is not
-  there,** and is not sent to sign in: an answer that says "sign in"
-  at an order's address says that the order is there.
-- **A number in a request's body is not in its path.** The wall reads
-  paths. Run the same rule where the body is read.
-- **A list is your code's.** What `/orders` shows to whom is not the
-  wall's to decide.
+  This is safe only if the rule fails the same way for a record that
+  exists and one that doesn't, as the one-question rule above does. A
+  rule that fails for some records and not others reveals which. If
+  the wall sits inside a part that another wall keeps, have the outer
+  wall run first, so a stranger is kept out before this rule is asked.
 
-The check holds a record against a number that no record has, which
-you name, and is told what the record says:
-[the check, for a record](https://github.com/webodik/toller-web/tree/main/js#the-check).
+  In our lab an attacker's slow queries held a database for up to 9
+  seconds at a time, and 12 of 30 requests by owners for their own
+  orders were answered as not found. What fixed it was a separate
+  database connection for the route the queries came through, with a
+  time limit per query
+  ([guide](https://github.com/webodik/toller-web/tree/main/reader)).
+- **Signed-out callers get "not found", not "sign in".** A sign-in
+  redirect at an order's address says the order exists.
+- **A number in a request body is not in the path.** The wall reads
+  paths. Run the same rule where you read the body.
+- **Lists are your code's job.** What `/orders` shows to whom is not the
+  wall's decision.
 
-**What else a route for everybody gives away** is asked by the same
-check, of a site in any language: a form that says who has an account,
-the staff's password being taken where everybody signs in, and text
-that is answered with a fault. What mends each, a field the form does
-not declare, and what a public route's connection may read, are in
-[What a route for everybody gives away](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md).
+## The check
 
-## What it costs
+```sh
+npx -p site-paths site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+```
 
-A wall reads the path of every request, and for a request outside its
-part that is all it does. Measured on Python 3.15 on an Apple M4 Max,
-in millionths of a second, with a site behind that does nothing, so
-that the time is the wall's own:
+The check is part of the JavaScript package and works on a site written
+in any language. It can also check:
+
+- **single records:** you name a number that no record has, and tell it
+  what the real record says;
+- **sign-in and sign-up forms,** for answers that reveal who has an
+  account, and for staff being able to sign in at the public form;
+- **routes that take typed input,** for error pages that leak.
+
+[The check: every option, what fails, and what it cannot see](https://github.com/webodik/toller-web/blob/main/docs/check.md).
+
+[Public routes](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md)
+says how to fix what it finds there, and covers form fields a form
+doesn't declare and what a public route's database connection may read.
+
+## Performance
+
+A wall reads the path of every request. For a request outside its part
+that is all it does. Measured on Python 3.15 on an Apple M4 Max, with a
+site behind it that does nothing, so the time is the wall's own:
 
 | A request | ASGI | WSGI | Django |
 | --- | --- | --- | --- |
 | outside the part | 1.3 µs | 1.4 µs | 1.3 µs |
-| in the part, from a caller who is let in | 1.5 µs | 1.4 µs | 1.2 µs |
-| in the part, from a caller who is kept out | 2.0 µs | 1.6 µs | 16 µs |
-| with a path of 8 KB of escapes | 214 µs | | |
-| with a path of 64 long segments | 15 µs | | |
+| in the part, let in | 1.5 µs | 1.4 µs | 1.2 µs |
+| in the part, kept out | 2.0 µs | 1.6 µs | 16 µs |
+| a path of 8 KB of escapes | 214 µs | | |
+| a path of 64 long segments | 15 µs | | |
 
-The last two are the addresses that cost a wall the most. It reads no
-path further than 64 segments, so a longer one costs no more. On Django whoever is kept out is answered
-with the page Django makes for a missing path, and the time is mostly
-Django's.
+The last two are the most expensive inputs. Paths are read no deeper
+than 64 segments, so a longer one costs no more. On Django a caller who
+is kept out gets the page Django makes for a missing path, and most of
+that time is Django's.
 
-To measure it on your machine, in a copy of this repository and with
-Django installed:
-
-```sh
-PYTHONPATH=src python bench/run.py
-```
-
-Every change is measured against the last release, both on the same
-machine in the same run, and a version that is slower is not released
+Measure it yourself with `PYTHONPATH=src python bench/run.py` in a
+clone of the repository, with Django installed. Every change is
+benchmarked against the last release, both on the same machine in the
+same run, and a slower version is not released
 ([`bench/compare.js`](https://github.com/webodik/toller-web/blob/main/bench/compare.js)).
 
-## What it was tried on
+## Tested with
 
-Python 3.11 to 3.15, on every change. FastAPI on uvicorn, Flask on
-gunicorn, and Django on gunicorn and on uvicorn, each asked by the
-check as a stranger, a customer and the staff: without the wall the
-check fails, with it the check passes. Django with its own
-`CommonMiddleware` and routes that end with a slash; FastAPI with an
-application mounted below it, and with nothing of the part in what it
-publishes. No cache or CDN was put in front. It reads a path by the same two
-lists that the JavaScript package beside it is held to.
+- Python 3.11 to 3.15, on every change.
+- FastAPI on uvicorn, Flask on gunicorn, and Django on gunicorn and on
+  uvicorn. The check asks each as a stranger, a customer and staff: it
+  fails without the wall and passes with it.
+- Django with its own `CommonMiddleware` and routes that end with a
+  slash. FastAPI with an application mounted below it, and with none of
+  the private routes in what it publishes.
+- Path reading: the same two lists of test cases that the JavaScript
+  package is held to.
+- Not tested: a cache or CDN in front.
+
+## Help us test it
+
+We would be glad of help from security experts and developers. Try to
+get past the wall, run the check against a staging deployment, and tell
+us what you find, above all where we are wrong:
+[issues](https://github.com/webodik/toller-web/issues). If you find a way
+past a wall, please
+[report it privately](https://github.com/webodik/toller-web/security/advisories/new)
+first.
 
 ## Changes
 
-**0.2.4.** A wall with a pattern may be given an answer for a decision
-that could not be had (`undecided`): where `allow` fails or is late,
-it is given in place of the answer that nothing is there, so that the
-owner of a record is not told that it is gone while the store is down.
-It is kept by no cache. Left out, a wall does as it did. The README
-says how a rule for a record asks its store, and where to read what
-else a route for everybody gives away.
-
-**0.2.3.** A wall's pattern is tried in either case. A path is read in
-small letters, so a pattern with a capital letter in it fitted nothing,
-and its wall kept nothing: if a pattern of yours has one, update. A
-wall that names its part with `under` was never so. The README says
-how a wall stands before single records, such as an order by its
-number, with your application's own rule for who may read one.
-
-**0.2.2.** A wall takes less of a request: 1.3 µs where it took 2.5 µs
-for a path outside its part, and 0.2 ms where it took 0.5 ms for an
-address of 8 KB of escapes, in no more memory than before. Nothing
-that a wall keeps or answers has changed.
-
-**0.2.1.** A wall whose start or pattern names nothing is refused when
-it is made: `under=""` kept the whole site. What goes wrong in `allow`
-or `missing` is written to the logger `site_paths`.
-
-**0.2.0.** `missing` is an application, and no longer a path. In 0.1.0
-a path given as `missing` had the site itself asked for that path. A
-wall that stood behind a router's lookup, as the middleware of a single
-Starlette route does, then had the route answer whoever was kept out.
-Where this README puts a wall that did not happen, but a wall now
-passes nothing that is kept out on to the site, wherever it stands. A
-path given as `missing` is refused when the wall is made: give the
-response your site answers a missing path with in its place. An
-application given as `missing` that fails or sends nothing is answered
-for with the plain `404`.
+See [CHANGELOG.md](https://github.com/webodik/toller-web/blob/main/python/CHANGELOG.md).
 
 ## License
 
-Apache-2.0: see `LICENSE`.
+Apache-2.0. See `LICENSE`.

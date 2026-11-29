@@ -5,7 +5,7 @@ require_relative "lib/site_paths/version"
 Gem::Specification.new do |spec|
   spec.name = "site_paths"
   spec.version = SitePaths::VERSION
-  spec.summary = "Stop a site from telling strangers which private routes exist: a wall for Rack (Rails, Sinatra). No dependencies."
+  spec.summary = "Stop your site from telling attackers which private routes and records exist: a wall for Rack (Rails, Sinatra). No dependencies."
   spec.authors = ["Bodik"]
   spec.homepage = "https://github.com/webodik/toller-web"
   spec.license = "Apache-2.0"
