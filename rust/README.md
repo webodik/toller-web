@@ -133,7 +133,7 @@ also passes when a mistake in your decision keeps everyone out, staff
 included. So give it what a staff member sends:
 
 ```sh
-WALL_STAFF="cookie: session=..." npx -p site-paths@0.1.11 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+WALL_STAFF="cookie: session=..." npx -p site-paths@0.1.12 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
 The version is pinned so that you hand a staff session to a version
@@ -475,7 +475,7 @@ itself: a wrong rule is wrong here too. On actix-web the rule gets the
 ## The check
 
 ```sh
-WALL_STAFF="cookie: session=..." npx -p site-paths@0.1.11 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+WALL_STAFF="cookie: session=..." npx -p site-paths@0.1.12 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
 The check is part of the JavaScript package and works on a site written
@@ -535,7 +535,7 @@ and needs only Rust. The tests that run the check against each site are
 skipped unless you ask for them, and need Node.js:
 
 ```sh
-SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.11 site-paths-check" cargo test --all-features -- --include-ignored
+SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.12 site-paths-check" cargo test --all-features -- --include-ignored
 ```
 
 ## Help us test it

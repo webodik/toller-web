@@ -1,5 +1,11 @@
 # Changes
 
+**0.2.5.** The README is rewritten: why the package exists, what our
+lab measured, and a shorter way from install to a working wall. It now
+lists the option `patience` and says which walls limit how long
+`allow` may take: on Django under ASGI, every `allow` is limited. No
+code changed.
+
 **0.2.4.** A wall with a pattern may be given an answer for a decision
 that could not be had (`undecided`): where `allow` fails or is late,
 it is given in place of the answer that nothing is there, so that the

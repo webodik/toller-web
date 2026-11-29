@@ -321,7 +321,7 @@ time. It works on a site written in any language.
 Outside a JavaScript project, run it with a pinned version:
 
 ```sh
-npx -p site-paths@0.1.11 site-paths-check --help
+npx -p site-paths@0.1.12 site-paths-check --help
 ```
 
 It can also check:

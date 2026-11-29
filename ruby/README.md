@@ -98,7 +98,7 @@ also passes when a mistake in `allow` keeps everybody out, staff
 included. So give it what a staff member's browser sends:
 
 ```sh
-WALL_STAFF="cookie: _shop_session=..." npx -p site-paths@0.1.11 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+WALL_STAFF="cookie: _shop_session=..." npx -p site-paths@0.1.12 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
 The version is pinned so that you hand a staff session to a version

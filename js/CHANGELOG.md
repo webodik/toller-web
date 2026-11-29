@@ -1,5 +1,10 @@
 # Changes
 
+**0.1.12.** The README is rewritten: why the package exists, what our
+lab measured, and a shorter way from install to a working wall. The
+check has a reference page of its own, and this history moved out of
+the README. No code changed.
+
 **0.1.11.** A wall with a pattern may be given an answer for a
 decision that could not be had (`undecided`): where `allow` fails or
 is late, it is given in place of the answer that nothing is there, so

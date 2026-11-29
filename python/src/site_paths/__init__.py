@@ -21,4 +21,4 @@ npm, which asks a site written in anything.
 from ._paths import plain
 
 __all__ = ["plain"]
-__version__ = "0.2.4"
+__version__ = "0.2.5"

@@ -7,7 +7,7 @@
 //! tests fetch and run nothing by themselves:
 //!
 //! ```sh
-//! SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.11 site-paths-check" cargo test --all-features -- --include-ignored
+//! SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.12 site-paths-check" cargo test --all-features -- --include-ignored
 //! ```
 #![cfg(any(feature = "axum", feature = "actix"))]
 

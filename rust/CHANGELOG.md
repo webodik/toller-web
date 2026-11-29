@@ -1,5 +1,11 @@
 # Changes
 
+**0.1.4.** The README is rewritten: why the package exists, what our
+lab measured, and a shorter way from install to a working wall. It now
+says that a wall behind the router's lookup panics at the first
+request, and that a decision that waits takes none of the site's
+capacity on axum only. No code changed.
+
 **0.1.3.** A decision may answer a `Result`, and a wall with a test
 may be given an answer for a decision that could not be had
 (`.undecided`): where `allow` gives an error, it is given in place of

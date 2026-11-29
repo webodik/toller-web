@@ -31,7 +31,7 @@ Anywhere else, run it with `npx` and name the version, so that what you
 hand a session to is a version you chose:
 
 ```sh
-npx -p site-paths@0.1.11 site-paths-check --help
+npx -p site-paths@0.1.12 site-paths-check --help
 ```
 
 Keep the `-p site-paths`. Without it npm looks for a package named

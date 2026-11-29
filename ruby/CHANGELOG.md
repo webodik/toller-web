@@ -1,5 +1,11 @@
 # Changes
 
+**0.1.4.** The README is rewritten: why the package exists, what our
+lab measured, and a shorter way from install to a working wall. It now
+says that the pattern's one-second limit is for each match attempt,
+and that `match` also takes a pattern's source as a string. No code
+changed.
+
 **0.1.3.** A wall with a pattern may be given an answer for a decision
 that could not be had (`undecided`): where `allow` fails, it is given
 in place of the answer that nothing is there, so that the owner of a
