@@ -43,12 +43,13 @@ class Part:
         if match is not None and not (match if isinstance(match, str) else match.pattern).strip():
             raise ValueError("the pattern of a wall names nothing: the whole of a site is under `/`")
         self._base = None if under is None else read(under).plain.rstrip("/")
+        self._below = f"{self._base}/"
         self._pattern = None if match is None else re.compile(match)
 
     def _holds(self, path: str) -> bool:
         if self._pattern is not None:
             return self._pattern.search(path) is not None
-        return path == self._base or path.startswith(f"{self._base}/")
+        return path == self._base or path.startswith(self._below)
 
     def covers(self, readings: Iterable[Reading]) -> bool:
         """Whether a request is in the part.
@@ -56,7 +57,13 @@ class Part:
         Its path stands there at some point, in some reading of it, or
         is deeper than a path is read.
         """
-        return any(one.deep or any(self._holds(place) for place in one.stood) for one in readings)
+        for one in readings:
+            if one.deep:
+                return True
+            for place in one.stood:
+                if self._holds(place):
+                    return True
+        return False
 
 
 def check_allow(allow: object) -> None:

@@ -4,7 +4,8 @@
 # The package is built and tried first: the tag has to be the version it
 # names, and its tests have to pass against the wheel as it is installed,
 # read from the source archive, so that what is uploaded is what was
-# tried. The upload then waits for a maintainer to approve it at GitHub
+# tried, and it may take no more of a request than the release before
+# it. The upload then waits for a maintainer to approve it at GitHub
 # (the environment `pypi`), and PyPI knows who uploads by the token
 # GitHub gives this workflow (a trusted publisher), so the repository
 # holds no secret of PyPI's and PyPI records where the version was built.
@@ -28,6 +29,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # The release before this one is a tag, which is checked out
+          # beside this one and measured on the same machine.
+          fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.15"
@@ -38,6 +42,8 @@ jobs:
           test "$(PYTHONPATH=src python -c 'import site_paths; print(site_paths.__version__)')" = "$version"
       - run: pip install build twine mypy django django-stubs
       - run: python -m mypy --strict src
+      - name: No slower than the release before
+        run: node ../bench/compare.js --tags 'py-v*' --require-release -- env PYTHONPATH=src python bench/run.py
       - run: python -m build
       - run: python -m twine check --strict dist/*
       - name: The tests pass against the wheel as it is installed, read from the source archive

@@ -208,6 +208,37 @@ about later.
   routes from strangers. What a signed-in caller may do is still your
   code's to decide.
 
+## What it costs
+
+A wall reads the path of every request, and for a request outside its
+part that is all it does. Measured on Python 3.15 on an Apple M4 Max,
+in millionths of a second, with a site behind that does nothing, so
+that the time is the wall's own:
+
+| A request | ASGI | WSGI | Django |
+| --- | --- | --- | --- |
+| outside the part | 1.3 µs | 1.4 µs | 1.3 µs |
+| in the part, from a caller who is let in | 1.5 µs | 1.4 µs | 1.2 µs |
+| in the part, from a caller who is kept out | 2.0 µs | 1.6 µs | 16 µs |
+| with a path of 8 KB of escapes | 214 µs | | |
+| with a path of 64 long segments | 15 µs | | |
+
+The last two are the addresses that cost a wall the most. It reads no
+path further than 64 segments, so a longer one costs no more. On Django whoever is kept out is answered
+with the page Django makes for a missing path, and the time is mostly
+Django's.
+
+To measure it on your machine, in a copy of this repository and with
+Django installed:
+
+```sh
+PYTHONPATH=src python bench/run.py
+```
+
+Every change is measured against the last release, both on the same
+machine in the same run, and a version that is slower is not released
+([`bench/compare.js`](https://github.com/webodik/toller-web/blob/main/bench/compare.js)).
+
 ## What it was tried on
 
 Python 3.11 to 3.15, on every change. FastAPI on uvicorn, Flask on
@@ -220,6 +251,11 @@ publishes. No cache or CDN was put in front. It reads a path by the same two
 lists that the JavaScript package beside it is held to.
 
 ## Changes
+
+**0.2.2.** A wall takes less of a request: 1.3 µs where it took 2.5 µs
+for a path outside its part, and 0.2 ms where it took 0.5 ms for an
+address of 8 KB of escapes, in no more memory than before. Nothing
+that a wall keeps or answers has changed.
 
 **0.2.1.** A wall whose start or pattern names nothing is refused when
 it is made: `under=""` kept the whole site. What goes wrong in `allow`

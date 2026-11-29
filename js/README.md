@@ -207,7 +207,7 @@ in any language.
 | `--customer-can` | A route an ordinary signed-in customer is answered at |
 | `--rounds` | How often each path is asked for. 20 unless said |
 | `--timing fail\|warn\|off` | What a difference in time counts as. `warn` where the way to the deployment is uneven |
-| `--ignore` | A header to leave out of what is compared. Repeat it for more. A header that is another with nearly every answer, as the number of a request is, or the time a framework says an answer took, is left out by itself and said to be |
+| `--ignore` | A header to leave out of what is compared. Repeat it for more. A header that is another with nearly every answer, as the name of a request is, is left out by itself and said to be |
 | `WALL_STAFF`, `WALL_CUSTOMER` | In the environment: what each sends, as one header line. Never written out |
 
 It ends with **1** when something tells a route that is there from the
@@ -220,6 +220,10 @@ names beside it:
   where that is a route has said that it is one;
 - how long an answer takes, when the difference is more than a fifth of
   a millisecond and more than chance gives;
+- a number that the site says of each answer, such as the time a
+  framework says the answer took (`X-Runtime`), when it lies higher or
+  lower at a route than at the names beside it, more than chance gives,
+  and does so again when they are asked anew;
 - the staff being kept out, or a route being served to whoever asks;
 - a caller you named being sent to sign in: what it sends has run out,
   and nothing was checked as that caller;
@@ -262,6 +266,35 @@ leaves. Nothing in this package's code, and nothing it sends or
 answers, names the service.
 [The hand-off: how to put it in, what it sends and how it behaves](https://github.com/webodik/toller-web/blob/main/docs/hand-off.md).
 
+## What it costs
+
+A wall reads the path of every request, and for a request outside its
+part that is all it does. Measured on Node.js 26 on an Apple M4 Max,
+in millionths of a second, with a site behind that does nothing, so
+that the time is the package's own:
+
+| A request | The wall for Node (`site-paths/node`) | The wall on `Request` and `Response` |
+| --- | --- | --- |
+| outside the part | 0.43 µs | 0.27 µs |
+| in the part, from a caller who is let in | 0.48 µs | 0.33 µs |
+| in the part, from a caller who is kept out | 0.85 µs | 1.10 µs |
+| with a path of 8 KB of escapes | 15 µs | 12 µs |
+| with a path of 64 long segments | 7.7 µs | 7.3 µs |
+
+The last two are the addresses that cost a wall the most. It reads no
+path further than 64 segments, so a longer one costs no more. The hand-off takes 0.51 µs of a request
+that is the site's own on Node, and 0.41 µs elsewhere.
+
+To measure it on your machine, in a copy of this repository:
+
+```sh
+node bench/run.js
+```
+
+Every change is measured against the last release, both on the same
+machine in the same run, and a version that is slower is not released
+([`bench/compare.js`](https://github.com/webodik/toller-web/blob/main/bench/compare.js)).
+
 ## What it was tried on
 
 Node.js 20, 22, 24 and 26, on every change. The wall with Express 5,
@@ -271,6 +304,32 @@ against the platform's own `Request` and `Response`, and have not yet
 been run on a runtime other than Node.js.
 
 ## Changes
+
+**0.1.6.** A way past a wall on Node is closed. A server may be asked
+with the whole address, as a proxy is: `GET
+http://shop.example/admin/%2e%2e/users`. Express finds the route by the
+path in it, and a wall read that path only with its dots resolved, so a
+route with a parameter right inside a part was reached past the wall,
+in every version before this one. A wall on Node now reads the path of
+such a request as it was written, and what a request names where a
+host stands is no part of what it reads: update from any earlier
+version.
+
+The hand-off on Node takes a path of its list however it begins:
+`//.env` was the site's to answer.
+
+The package takes less of a request. On Node a request outside a
+wall's part took 4.1 µs and takes 0.4 µs: no `Request` of the
+platform's is made for it. A path is read in a third of the time, and
+an address of 8 KB of escapes in 15 µs where it took 300 µs. A decision
+that is made at once is not waited for with a timer. On Node the bare
+`404` is written in one piece and says how long it is, where it was
+sent in chunks.
+
+The check compares a number that a site says of each answer, such as
+`X-Runtime`, as a number. It compared it as text, which failed a site
+that told nothing once it was asked more often than the header has
+values, and passed one whose routes the number told.
 
 **0.1.5.** A wall whose start or pattern names nothing is refused when
 it is made: `under: ""` kept the whole site. What a `missing` of your

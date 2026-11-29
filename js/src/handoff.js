@@ -49,6 +49,9 @@ const ADDRESS_HEADER = "x-client-address";
 const OF_A_COPY = ["if-none-match", "if-modified-since", "range", "if-range"];
 
 const UTF8 = new TextEncoder();
+// Reads bytes as letters. Bytes that are no letter read as the mark for
+// one.
+const LETTERS = new TextDecoder();
 
 // A path as the most forgiving server would read it: escapes decoded, a
 // backslash or a doubled slash as one slash, what follows a semicolon
@@ -63,6 +66,36 @@ export function plain(path) {
 // reading on would cost time that whoever writes a long address decides.
 const DEEPEST = 64;
 
+// The number a letter of an escape stands for, or none.
+function hex(byte) {
+  if (byte >= 0x30 && byte <= 0x39) return byte - 0x30;
+  const small = byte | 0x20;
+  return small >= 0x61 && small <= 0x66 ? small - 0x57 : -1;
+}
+
+// A path with its escapes read: an escape is the byte it names, and a
+// letter that is written out is the bytes it is escaped as, so that a
+// letter beyond ASCII reads the same either way.
+function unescaped(path) {
+  // Most paths have no escape and no letter beyond ASCII, and are what
+  // they read as.
+  if (!/[%\u0080-\uffff]/.test(path)) return path;
+  const bytes = UTF8.encode(path);
+  let read_to = 0;
+  for (let at = 0; at < bytes.length; read_to++) {
+    const high = bytes[at] === 0x25 ? hex(bytes[at + 1]) : -1;
+    const low = high < 0 ? -1 : hex(bytes[at + 2]);
+    if (low < 0) {
+      bytes[read_to] = bytes[at];
+      at += 1;
+    } else {
+      bytes[read_to] = (high << 4) | low;
+      at += 3;
+    }
+  }
+  return LETTERS.decode(bytes.subarray(0, read_to));
+}
+
 // Reads a path: its plain form, and every place it stands at on the way
 // there, each the plain form of a start of it. A server that does not
 // resolve dots finds a route by the path as it is written, so
@@ -70,35 +103,21 @@ const DEEPEST = 64;
 // form is `/users`. A wall compares its part with all of them. `deep`
 // says that the path has more segments than are read.
 function read(path, whole = true) {
-  // The path's bytes: an escape is the byte it names, and a letter that
-  // is written out is the bytes it is escaped as, so that a letter
-  // beyond ASCII reads the same either way.
-  const bytes = [];
-  for (let at = 0; at < path.length; ) {
-    const code = path.codePointAt(at);
-    if (code === 0x25 && /^[0-9a-f]{2}$/i.test(path.slice(at + 1, at + 3))) {
-      bytes.push(parseInt(path.slice(at + 1, at + 3), 16));
-      at += 3;
-    } else if (code < 0x80) {
-      bytes.push(code);
-      at += 1;
-    } else {
-      const letter = String.fromCodePoint(code);
-      bytes.push(...UTF8.encode(letter));
-      at += letter.length;
-    }
-  }
-  const merged = new TextDecoder()
-    .decode(new Uint8Array(bytes))
-    .replace(/\\/g, "/")
-    .replace(/\/+/g, "/")
-    .replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-  const kept = [];
+  let merged = unescaped(path).replaceAll("\\", "/");
+  if (/[A-Z]/.test(merged)) merged = merged.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+  const ends_in_slash = merged.endsWith("/");
+  let slash = ends_in_slash;
+  // Where the path stands so far.
+  let place = "";
   const stood = [];
   let segments = 0;
-  let slash = merged.endsWith("/");
-  for (const segment of merged.split("/")) {
-    const piece = segment.split(";")[0];
+  for (let at = 0; at < merged.length; ) {
+    let end = merged.indexOf("/", at);
+    if (end < 0) end = merged.length;
+    const segment = merged.slice(at, end);
+    at = end + 1;
+    const parameters = segment.indexOf(";");
+    const piece = parameters < 0 ? segment : segment.slice(0, parameters);
     if (piece === "") continue;
     segments += 1;
     // A wall asks only where a path stands and whether it is deeper
@@ -106,26 +125,28 @@ function read(path, whole = true) {
     // that.
     if (!whole && segments > DEEPEST) break;
     if (piece === "." || piece === "..") {
-      if (piece === "..") kept.pop();
+      if (piece === "..") place = place.slice(0, Math.max(place.lastIndexOf("/"), 0));
       slash = true;
     } else {
-      kept.push(piece);
-      if (segments <= DEEPEST) stood.push("/" + kept.join("/"));
-      slash = merged.endsWith("/");
+      place += "/" + piece;
+      if (segments <= DEEPEST) stood.push(place);
+      slash = ends_in_slash;
     }
   }
-  stood.push("/" + kept.join("/") + (kept.length > 0 && slash ? "/" : ""));
-  return { plain: stood.at(-1), stood, deep: segments > DEEPEST };
+  const plain_form = place === "" ? "/" : slash ? place + "/" : place;
+  if (stood.at(-1) !== plain_form) stood.push(plain_form);
+  return { plain: plain_form, stood, deep: segments > DEEPEST };
 }
 
 // How a request's path is read where a wall stands: as the address of
 // the request has it, and as the server was asked for it where that is
 // said (`told.path`). An address of the platform's own kind has its
 // dots resolved before anybody sees it, and the server's router may be
-// looking at the path as it was written.
+// looking at the path as it was written. Mostly the two are one path,
+// and it is read once.
 function readings(url, told) {
   const read_of = [read(url.pathname, false)];
-  if (typeof told.path === "string") read_of.push(read(told.path, false));
+  if (typeof told.path === "string" && told.path !== url.pathname) read_of.push(read(told.path, false));
   return read_of;
 }
 
@@ -226,10 +247,17 @@ function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000
     async allows(request, told) {
       let waiting;
       try {
+        // The time a decision may take begins as it is asked for, and
+        // not as it gives what is awaited: what it did before that is
+        // of its time.
+        const asked_at = Date.now();
+        const decision = allow(request, told);
+        // A decision that is made at once is not waited for.
+        if (typeof decision?.then !== "function") return decision === true;
         const late = new Promise((done) => {
-          waiting = setTimeout(done, patience, LATE);
+          waiting = setTimeout(done, Math.max(patience - (Date.now() - asked_at), 0), LATE);
         });
-        const answer = await Promise.race([allow(request, told), late]);
+        const answer = await Promise.race([decision, late]);
         if (answer === LATE) tell(new Error(`a wall's decision did not come in ${patience} milliseconds`));
         return answer === true;
       } catch (error) {
@@ -243,6 +271,8 @@ function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000
     // making it, the caller is still kept out, and with the wall's own
     // answer.
     async refuse(request, told) {
+      // The bare answer says of caches what every answer here says.
+      if (missing === NOTHING_THERE) return NOTHING_THERE();
       try {
         const answer = await missing(request, told);
         // A word of the server's own kind, for what answers there.
@@ -360,22 +390,36 @@ export function handoff({ host, key, visitor, fetch = globalThis.fetch, every = 
   // nothing when it is the site's to answer: what is not there, what
   // failed there and what did not come.
   async function pass(request, url, address, model, told) {
+    const there = base + url.pathname + url.search;
     const headers = {
       [KEY_HEADER]: key,
       [ADDRESS_HEADER]: address,
       "user-agent": request.headers.get("user-agent") ?? "",
     };
+    // What is asked at the site's address for a model leaves with the
+    // key it presents; anything else with what the visitor says of the
+    // copy it holds.
+    for (const name of model ? ["authorization", "content-type"] : OF_A_COPY) {
+      const value = request.headers.get(name);
+      if (value !== null) headers[name] = value;
+    }
+    // What cannot be asked there with what a visitor sent, as with a
+    // method or a header that no request can have, is not passed on. It
+    // says nothing of the address, and so does not put the hand-off to
+    // rest: whoever sent it would keep the visitors after it from being
+    // answered there, and the owner from being told of them.
+    try {
+      new Request(there, { method: request.method, headers });
+    } catch (error) {
+      failed(error);
+      return null;
+    }
     try {
       if (model) {
-        // What is asked at the site's address for a model leaves with
-        // its method, the key it presents and its body, and is answered
-        // with whatever comes back.
-        for (const name of ["authorization", "content-type"]) {
-          const value = request.headers.get(name);
-          if (value !== null) headers[name] = value;
-        }
+        // It leaves with its method and its body as well, and is
+        // answered with whatever comes back.
         const body = ["GET", "HEAD"].includes(request.method) ? undefined : (told.body?.() ?? request.body);
-        return await fetch(base + url.pathname + url.search, {
+        return await fetch(there, {
           method: request.method,
           headers,
           body,
@@ -384,11 +428,7 @@ export function handoff({ host, key, visitor, fetch = globalThis.fetch, every = 
           signal: AbortSignal.timeout(Math.max(patience, 60_000)),
         });
       }
-      for (const name of OF_A_COPY) {
-        const value = request.headers.get(name);
-        if (value !== null) headers[name] = value;
-      }
-      const answer = await fetch(base + url.pathname + url.search, {
+      const answer = await fetch(there, {
         method: request.method,
         headers,
         redirect: "manual",
@@ -476,14 +516,23 @@ export function handoff({ host, key, visitor, fetch = globalThis.fetch, every = 
     if (wall) {
       // The caller is kept out, and is answered here. The owner is told
       // of it where the list has the path: at once, or when the first
-      // list has come, which the caller does not wait for.
-      if (address && found !== null) tell_of_the_part(request, found, address, told);
-      else if (address && list === null) {
-        const once_listed = refresh().then(() => {
-          const then = list !== null && Date.now() >= resting ? listed(list, path) : null;
-          if (then !== null) tell_of_the_part(request, then, address, told);
-        });
-        told.waitUntil?.(once_listed);
+      // list has come, which the caller does not wait for. Whatever
+      // goes wrong in telling, the caller is answered as one who is
+      // kept out: an answer of another kind would say that the part is
+      // one the owner is told of.
+      try {
+        if (address && found !== null) tell_of_the_part(request, found, address, told);
+        else if (address && list === null) {
+          const once_listed = refresh()
+            .then(() => {
+              const then = list !== null && Date.now() >= resting ? listed(list, path) : null;
+              if (then !== null) tell_of_the_part(request, then, address, told);
+            })
+            .catch((error) => failed(error));
+          told.waitUntil?.(once_listed);
+        }
+      } catch (error) {
+        failed(error);
       }
       return wall.refuse(request, told);
     }

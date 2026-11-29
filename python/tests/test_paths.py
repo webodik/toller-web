@@ -2,6 +2,7 @@
 
 import json
 import re
+import tracemalloc
 import unittest
 
 from site_paths import plain
@@ -54,6 +55,28 @@ class Reading(unittest.TestCase):
             with self.assertRaises(ValueError, msg=names_nothing):
                 Part(**names_nothing)
         self.assertTrue(Part(under="/").covers([read("/about")]))
+
+    def test_a_path_is_read_in_little_more_memory_than_it_is_long_whatever_it_is_made_of(self):
+        # Whoever writes an address decides how long it is and what it
+        # is made of. Reading escapes all at once took forty times the
+        # length of an address of nothing else.
+        def most_held(asked: bytes) -> int:
+            read(asked, whole=False)
+            tracemalloc.start()
+            try:
+                before = tracemalloc.get_traced_memory()[0]
+                read(asked, whole=False)
+                return tracemalloc.get_traced_memory()[1] - before
+            finally:
+                tracemalloc.stop()
+
+        for name, a_piece in {"escapes": b"%41", "escapes apart": b"%41a", "signs": b"%", "signs that are escaped": b"%25"}.items():
+            for long in (8_000, 64_000):
+                asked = b"/" + a_piece * (long // len(a_piece))
+                self.assertLess(most_held(asked), 6 * len(asked), f"{long} bytes of {name}")
+        # And they read as they did.
+        self.assertEqual(plain("/" + "%41%zz%" * 500 + "/%2e%2E/x"), "/x")
+        self.assertEqual(plain("/" + "%41" * 300 + "%"), "/" + "a" * 300 + "%")
 
     def test_a_path_a_server_has_decoded_is_not_decoded_again(self):
         # Asked for as /%2561dmin, a server passes on /%61dmin, and finds

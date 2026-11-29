@@ -1,5 +1,6 @@
 # Runs the JavaScript package's tests on every line of Node.js it says it
-# runs on.
+# runs on, and measures what it takes of a request against its last
+# release.
 name: js
 
 on:
@@ -42,3 +43,20 @@ jobs:
           package-manager-cache: false
       # A site written in TypeScript compiles against the declarations.
       - run: npm run types
+
+  speed:
+    name: No slower than the last release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # The last release is a tag, which is checked out beside this
+          # commit and measured on the same machine.
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # What compares is tried first, on a repository made for it.
+      - run: node --test ../bench/compare.test.js
+      - run: node ../bench/compare.js --tags 'js-v*' --require-release -- node bench/run.js

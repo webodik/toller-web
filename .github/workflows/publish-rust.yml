@@ -2,9 +2,10 @@
 # pushed, such as `rs-v0.1.1`.
 #
 # The package is tried first: the tag has to be the version it names,
-# its tests have to pass, and the package as it would be published has
-# to hold the files that were tried and no other, and pass its own
-# tests away from the repository. The upload then waits for a
+# its tests have to pass, it may take no more of a request than the
+# release before it, and the package as it would be published has to
+# hold the files that were tried and no other, and pass its own tests
+# away from the repository. The upload then waits for a
 # maintainer to approve it at GitHub (the environment `crates-io`), and
 # crates.io knows who publishes by the token GitHub gives this workflow
 # (a trusted publisher), so the repository holds no secret of
@@ -33,6 +34,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # The release before this one is a tag, which is checked out
+          # beside this one and measured on the same machine.
+          fetch-depth: 0
       # rustup is on the runner.
       - run: |
           rustup toolchain install stable --profile minimal --no-self-update
@@ -46,6 +50,8 @@ jobs:
       - run: cargo test --all-features -- --include-ignored
         env:
           SITE_PATHS_CHECK: node ../js/bin/check.js
+      - name: No slower than the release before
+        run: node ../bench/compare.js --tags 'rs-v*' --require-release -- cargo run --release --quiet --manifest-path bench/Cargo.toml
       - name: The package holds the package's files, each as it was tried, and no other
         run: |
           cargo package --all-features

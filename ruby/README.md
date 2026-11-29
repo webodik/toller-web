@@ -186,6 +186,34 @@ The reading is held to the two lists in
 [`vectors`](https://github.com/webodik/toller-web/tree/main/vectors),
 which the walls for every language share.
 
+## What it costs
+
+The wall reads the path of every request, and for a request outside
+its part that is all it does. Measured on Ruby 3.4 without YJIT, in a
+Linux container on an Apple M4 Max, in millionths of a second, with a
+site behind that does nothing, so that the time is the wall's own:
+
+| A request | Takes |
+| --- | --- |
+| outside the part | 2.6 µs |
+| in the part, from a caller who is let in | 2.5 µs |
+| in the part, from a caller who is kept out | 2.7 µs |
+| with a path of 8 KB of escapes | 189 µs |
+| with a path of 64 long segments | 34 µs |
+
+The last two are the addresses that cost a wall the most. It reads no
+path further than 64 segments, so a longer one costs no more.
+
+To measure it on your machine, in a copy of this repository:
+
+```sh
+ruby -Ilib bench/run.rb
+```
+
+Every change is measured against the last release, both on the same
+machine in the same run, and a version that is slower is not released
+([`bench/compare.js`](https://github.com/webodik/toller-web/blob/main/bench/compare.js)).
+
 ## What it was tried on
 
 Ruby 3.3, 3.4 and 4.0. Rails 8.1 and Sinatra 4, each behind Puma and
@@ -194,6 +222,13 @@ to the framework's own session: without the wall the check fails, with
 it the check passes. Every answer of a wall is held to what Rack 3 asks
 of one. It was not put behind nginx or a CDN here, and not before an
 application that is an API only.
+
+## Changes
+
+**0.1.1.** The wall takes less of a request: 2.6 µs where it took
+4.0 µs for a path outside its part, and 0.2 ms where it took 1.8 ms for
+an address of 8 KB of escapes, which Ruby's own `cgi/escape` now reads.
+Nothing that the wall keeps or answers has changed.
 
 ## License
 

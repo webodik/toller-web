@@ -94,6 +94,11 @@ async function digest(bytes) {
   return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// Whether what a header says is a number and nothing else.
+function is_a_number(value) {
+  return value !== undefined && value.trim() !== "" && Number.isFinite(Number(value));
+}
+
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
@@ -245,19 +250,36 @@ export async function check({
       for (const path of order) seen.get(path).push(await ask(path, header));
     }
     const all = [...seen.values()];
-    // A header whose value is another with nearly every answer says
-    // nothing of the path that so few answers could show: it is left
-    // out, and said to be. Such is a number that is made for each
-    // answer, and such is the time a framework says an answer took,
-    // which now and then is twice the same. Of fewer than four answers
-    // to a path, only every one being another says so.
+    const value_of = (name) => (answer) => answer.headers.find(([n]) => n === name)?.[1];
+    // A header that holds a number which is made for each answer, as
+    // the time a framework says an answer took, is no text to compare.
+    // Among many answers the same number comes again and again, and of
+    // two handfuls of them each has its own share of every one, so
+    // that the more often a site was asked, the surer a route seemed
+    // told. Such a header is compared as time is, below: by whether
+    // its numbers at a route lie above or below those at the names
+    // beside it. How long an answer is, is no such number.
+    const numbers = new Set();
+    for (const [name] of all[0][0].headers) {
+      const made_for_each = (answers) => {
+        const values = answers.map(value_of(name));
+        return values.every(is_a_number) && new Set(values).size > 1;
+      };
+      if (!dropped.has(name) && name !== "content-length" && all.every(made_for_each)) numbers.add(name);
+    }
+    if (numbers.size > 0) say("note", `compared as numbers, since each is made for its answer: ${[...numbers].join(", ")}`);
+    // A header whose value is another with nearly every answer, and no
+    // number, says nothing of the path that so few answers could show:
+    // it is left out, and said to be. Such is a name that is made for
+    // each answer. Of fewer than four answers to a path, only every one
+    // being another says so.
     const always_new = new Set();
     for (const [name] of all[0][0].headers) {
       const nearly_each_time = (answers) => {
-        const values = new Set(answers.map((one) => one.headers.find(([n]) => n === name)?.[1])).size;
+        const values = new Set(answers.map(value_of(name))).size;
         return values === answers.length || (answers.length >= 4 && values > answers.length / 2);
       };
-      if (!dropped.has(name) && all.every(nearly_each_time)) always_new.add(name);
+      if (!dropped.has(name) && !numbers.has(name) && all.every(nearly_each_time)) always_new.add(name);
     }
     if (always_new.size > 0) say("note", `left out of what is compared, since nearly every answer has another: ${[...always_new].join(", ")}`);
     // What an answer is compared by: its status, its body and each of
@@ -265,7 +287,7 @@ export async function check({
     const parts = (answer) => {
       const of_it = new Map([["status", String(answer.status)], ["body", answer.body]]);
       for (const [name, value] of answer.headers) {
-        if (dropped.has(name) || always_new.has(name)) continue;
+        if (dropped.has(name) || always_new.has(name) || numbers.has(name)) continue;
         of_it.set(name, name === "content-length" ? String(Number(value) - (said_back.get(answer.path) ?? 0)) : value);
       }
       return of_it;
@@ -326,6 +348,25 @@ export async function check({
       if (shares_apart(there.map(written), beside_it.map(written)) > SHARES_APART) {
         alike = false;
         say("fail", `to ${who} the answers tell that ${route} is there: ${told_by(there, beside_it)}`);
+      }
+      for (const name of numbers) {
+        const of_it = (answers) => answers.map((one) => Number(value_of(name)(one)));
+        const lie = apart(of_it(there), of_it(beside_it));
+        if (Math.abs(lie) <= CERTAIN) continue;
+        // Chance gives as much once in a thousand times, and a site is
+        // asked of many numbers. The route and the names beside it are
+        // asked anew, and the number tells where it lies as far to the
+        // same side again.
+        const anew = new Map([route, ...siblings[at]].map((path) => [path, []]));
+        for (let round = 0; round < rounds; round += 1) {
+          for (const path of [...anew.keys()].sort(() => Math.random() - 0.5)) anew.get(path).push(await ask(path, header));
+        }
+        const [there_anew, beside_it_anew] = [of_it(anew.get(route)), of_it(siblings[at].flatMap((path) => anew.get(path)))];
+        const lie_anew = apart(there_anew, beside_it_anew);
+        if (Math.abs(lie_anew) > CERTAIN && Math.sign(lie_anew) === Math.sign(lie)) {
+          alike = false;
+          say("fail", `to ${who} the number in ${name} tells that ${route} is there: ${median(there_anew)} there, ${median(beside_it_anew)} at the names beside it that are not`);
+        }
       }
     }
     if (alike) say("pass", `to ${who} a route that is there and one that is not are answered alike (${has.length} of them, ${rounds} answers of each)`);

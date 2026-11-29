@@ -38,6 +38,10 @@ repository of its own, since Go names a package by its repository and
 Composer reads one from the top of a repository, and each holds a copy
 of the lists.
 
+Each package says what its wall takes of a request, in millionths of a
+second, and is measured against its last release on every change: a
+version that is slower is not released ([`bench`](bench)).
+
 **Being told** who came asking is the JavaScript package's
 [hand-off](docs/hand-off.md). It needs an account at Toller, a hosted
 service, which is not open to everybody yet: to ask for one,

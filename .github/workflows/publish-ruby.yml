@@ -2,8 +2,9 @@
 # pushed, such as `rb-v0.1.0`.
 #
 # The gem is built and tried first: the tag has to be the version it
-# names, its tests have to pass, and the gem has to hold the files that
-# were tried and no other, so that what is pushed is what was tried. The
+# names, its tests have to pass, it may take no more of a request than
+# the release before it, and the gem has to hold the files that were
+# tried and no other, so that what is pushed is what was tried. The
 # push then waits for a maintainer to approve it at GitHub (the
 # environment `rubygems`), and RubyGems knows who pushes by the token
 # GitHub gives this workflow (a trusted publisher), so the repository
@@ -28,6 +29,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # The release before this one is a tag, which is checked out
+          # beside this one and measured on the same machine.
+          fetch-depth: 0
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: "3.4"
@@ -38,6 +42,8 @@ jobs:
       - run: bundle exec rake test
         env:
           SITE_PATHS_CHECK: node ../js/bin/check.js
+      - name: No slower than the release before
+        run: node ../bench/compare.js --tags 'rb-v*' --require-release -- ruby -Ilib bench/run.rb
       - run: gem build site_paths.gemspec --strict
       - name: The gem holds the package's files, each as it was tried, and no other
         run: |

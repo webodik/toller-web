@@ -37,9 +37,12 @@ const OF_THE_WAY = ["connection", "keep-alive", "transfer-encoding", "content-en
 
 // A wall whose decision and whose answer are the server's own kind:
 // each is called with the request and response that `told.node` holds.
-// The answer it gives back says only that the site's own function is to
-// answer.
+// The answer it gives back says only who is to answer: the site's own
+// function, or this file with a bare answer, which is written on the
+// server's response as it is and is made into nothing of the
+// platform's on the way.
 const BY_THE_SITE = Symbol("the site's own answer for a path it does not have");
+const BARE = Symbol("a bare answer that nothing is there");
 function of_the_server(one) {
   const failed = one.failed ?? written;
   return {
@@ -54,7 +57,7 @@ function of_the_server(one) {
           told.node.failed = failed;
           return BY_THE_SITE;
         }
-      : undefined,
+      : () => BARE,
   };
 }
 
@@ -65,21 +68,63 @@ function whole(request) {
   return request.originalUrl ?? request.url ?? "/";
 }
 
-// The request as the platform's own kind, without its body.
-function asked_of(request) {
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(request.headers)) {
-    if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+// What a request of the platform's own kind cannot be asked with. A
+// request that is asked so cannot be passed on, and is not judged.
+const NOT_THE_PLATFORMS = ["CONNECT", "TRACE", "TRACK"];
+
+// What the server was asked for: the path as it was written, and the
+// address a request of the platform's kind would have for it.
+//
+// A router on Node may find a route by the path as written, and making
+// an address resolves a path's dots, so a wall reads both. A server may
+// be asked with the whole address, as a proxy is, and a router finds
+// the route by the path in it all the same: the path is then what
+// follows the name of the host. What is no address, as the `*` of
+// OPTIONS, has no path as it was written.
+//
+// The address is made of that path and of nothing that stood before
+// it. Whatever a request names where a host stands, a doubled slash at
+// the start of a path among it, and a name and a password before a
+// host, is no part of what the site is asked for.
+function sent(request) {
+  const asked = whole(request);
+  const ends = asked.indexOf("?");
+  const before = ends < 0 ? asked : asked.slice(0, ends);
+  let path;
+  if (before.startsWith("/")) {
+    path = before;
+  } else {
+    const names = before.indexOf("://");
+    if (names >= 0) {
+      const begins = before.indexOf("/", names + 3);
+      path = begins < 0 ? "/" : before.slice(begins);
+    }
   }
-  return new Request(new URL(whole(request), "http://site.invalid"), { method: request.method ?? "GET", headers });
+  const address = new URL("http://site.invalid" + (path ?? "/" + before) + (ends < 0 ? "" : asked.slice(ends))).href;
+  return { path, address };
 }
 
-// The path as it was written, for a wall to read beside the request's
-// address: making that address resolves the path's dots, and a router
-// on Node may find a route by the path as written.
-function as_written(request) {
-  const asked = whole(request);
-  return asked.startsWith("/") ? asked.split("?")[0] : undefined;
+// The request as the hand-off and a wall read one of the platform's own
+// kind: its address, its method, and its headers by name. It is no
+// `Request` of the platform's: making one for every request of a site
+// takes several times what everything else here does, and nearly every
+// request is the site's own, of which the address alone is read.
+function asked_of(request, address) {
+  const method = request.method ?? "GET";
+  if (NOT_THE_PLATFORMS.includes(method.toUpperCase())) throw new TypeError(`a request cannot be passed on with ${method}`);
+  const headers = request.headers;
+  return {
+    url: address,
+    method,
+    headers: {
+      get(name) {
+        const value = headers[name.toLowerCase()];
+        if (value === undefined) return null;
+        return Array.isArray(value) ? value.join(", ") : value;
+      },
+    },
+    body: null,
+  };
 }
 
 // Writes an answer of the platform's kind on the server's response.
@@ -92,14 +137,19 @@ function write(answer, request, response) {
   Readable.fromWeb(answer.body).pipe(response);
 }
 
-// A bare answer that nothing is there, for a request that could not be
-// judged where a wall stands: whoever is not known to be let in is kept
-// out.
-function nothing_there(response) {
+// A bare answer that nothing is there, for a caller a wall keeps out
+// where the site has no page of its own for that, and for a request
+// that could not be judged where a wall stands: whoever is not known to
+// be let in is kept out. It says how long it is, also where the head
+// alone was asked for, of which the server sends no more.
+const NOTHING_THERE = "Not Found\n";
+function nothing_there(request, response) {
   response.statusCode = 404;
   response.setHeader("content-type", "text/plain; charset=utf-8");
+  response.setHeader("content-length", Buffer.byteLength(NOTHING_THERE));
   response.setHeader("cache-control", KEPT_BY_NO_CACHE);
-  response.end("Not Found\n");
+  if (request.method === "HEAD") response.end();
+  else response.end(NOTHING_THERE);
 }
 
 // Has an answer that the site's own function writes say that no cache
@@ -126,20 +176,23 @@ function uncached(response) {
 export function handed({ behind, walls = [], ...settings }) {
   const handle = handoff({ ...settings, visitor: behind, walls: walls.map(of_the_server) });
   return async function paths(request, response, next) {
-    const told = { body: () => Readable.toWeb(request), path: as_written(request), node: { request, response } };
+    const told = { body: () => Readable.toWeb(request), node: { request, response } };
     let answer = null;
     try {
+      const { path, address } = sent(request);
+      told.path = path;
       if (!behind) told.address = request.socket.remoteAddress?.replace(/^::ffff:/, "");
-      answer = await handle(asked_of(request), told);
+      answer = await handle(asked_of(request, address), told);
     } catch {
       // The hand-off never stands between a visitor and the site. A
       // wall does: a request that cannot be read is let through to a
       // site that has no wall, and to no site that has one.
-      if (walls.length > 0) return nothing_there(response);
+      if (walls.length > 0) return nothing_there(request, response);
       answer = null;
     }
     if (answer === null) return next();
     if (answer === BY_THE_SITE) return by_the_site(told, request, response);
+    if (answer === BARE) return nothing_there(request, response);
     write(answer, request, response);
   };
 }
@@ -155,22 +208,24 @@ async function by_the_site(told, request, response) {
     try {
       told.node.failed(error);
     } catch {}
-    if (!response.headersSent) nothing_there(response);
+    if (!response.headersSent) nothing_there(request, response);
   }
 }
 
 export function walled(settings) {
   const keep = wall(of_the_server(settings));
   return async function kept(request, response, next) {
-    const told = { path: as_written(request), node: { request, response } };
+    const told = { node: { request, response } };
     let answer;
     try {
-      answer = await keep(asked_of(request), told);
+      const { path, address } = sent(request);
+      told.path = path;
+      answer = await keep(asked_of(request, address), told);
     } catch {
-      return nothing_there(response);
+      return nothing_there(request, response);
     }
     if (answer === null) return next();
     if (answer === BY_THE_SITE) return by_the_site(told, request, response);
-    write(answer, request, response);
+    nothing_there(request, response);
   };
 }

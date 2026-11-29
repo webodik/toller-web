@@ -329,6 +329,34 @@ itself. If yours serves a description of its API, leave the part's
 routes out of it: the check reads `/openapi.json`, `/swagger.json` and
 `/v3/api-docs` for them.
 
+## What it costs
+
+A wall reads the path of every request, and for a request outside its
+part that is all it does. Measured with Rust 1.97 on an Apple M4 Max,
+in millionths of a second, with a site behind that does nothing, so
+that the time is the wall's own:
+
+| A request | axum | actix-web |
+| --- | --- | --- |
+| outside the part | 0.17 µs | 0.20 µs |
+| in the part, from a caller who is let in | 0.28 µs | 0.25 µs |
+| in the part, from a caller who is kept out | 0.32 µs | 0.26 µs |
+| with a path of 8 KB of escapes | 4.4 µs | |
+| with a path of 64 long segments | 5.7 µs | |
+
+The last two are the addresses that cost a wall the most. It reads no
+path further than 64 segments, so a longer one costs no more.
+
+To measure it on your machine, in a copy of this repository:
+
+```sh
+cargo run --release --manifest-path bench/Cargo.toml
+```
+
+Every change is measured against the last release, both on the same
+machine in the same run, and a version that is slower is not released
+([`bench/compare.js`](https://github.com/webodik/toller-web/blob/main/bench/compare.js)).
+
 ## What it was tried on
 
 axum 0.8.9 and actix-web 4.20, on Rust 1.90 and on the current one,
@@ -360,6 +388,12 @@ they are asked for, and need Node.js:
 ```sh
 SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.5 site-paths-check" cargo test --all-features -- --include-ignored
 ```
+
+## Changes
+
+**0.1.1.** A wall takes a little less of a request: a path that is
+written as it reads is read where it is, with no copy made of it.
+Nothing that a wall keeps or answers has changed.
 
 ## License
 

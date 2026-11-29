@@ -20,8 +20,11 @@ from typing import NamedTuple
 #: reading on would cost time that whoever writes a long address decides.
 DEEPEST = 64
 
-_SMALL = {ord(letter): ord(letter.lower()) for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
-_HEX = frozenset(b"0123456789abcdefABCDEF")
+_HEX = "0123456789abcdefABCDEF"
+#: How many escapes of a path are read at once.
+_AT_ONCE = 128
+#: The byte that each escape names, by the two letters after its sign.
+_NAMED = {(high + low).encode(): bytes((int(high + low, 16),)) for high in _HEX for low in _HEX}
 
 
 class Reading(NamedTuple):
@@ -47,41 +50,66 @@ def read(path: str | bytes, whole: bool = True) -> Reading:
     further than says that.
     """
     asked = path.encode("utf-8", "surrogatepass") if isinstance(path, str) else bytes(path)
-    # The path's bytes: an escape is the byte it names.
-    decoded = bytearray()
-    at = 0
-    while at < len(asked):
-        if asked[at] == 0x25 and len(asked) - at >= 3 and asked[at + 1] in _HEX and asked[at + 2] in _HEX:
-            decoded.append(int(asked[at + 1 : at + 3], 16))
-            at += 3
-        else:
-            decoded.append(asked[at])
-            at += 1
-    merged = decoded.decode("utf-8", "replace").replace("\\", "/").translate(_SMALL)
-    kept: list[str] = []
-    stood: list[str] = []
-    segments = 0
+    # A backslash and the letters A to Z are one byte each wherever they
+    # stand, so they are read before the bytes are read as letters.
+    # Bytes that are no letter read as the mark for one.
+    merged = _unescaped(asked).replace(b"\\", b"/").lower().decode("utf-8", "replace")
     ends_in_slash = merged.endswith("/")
     slash = ends_in_slash
+    # Where the path stands so far.
+    place = ""
+    stood: list[str] = []
+    segments = 0
     for segment in merged.split("/"):
-        piece = segment.split(";", 1)[0]
+        piece = segment.partition(";")[0]
         if piece == "":
             continue
         segments += 1
         if not whole and segments > DEEPEST:
             break
-        if piece in (".", ".."):
-            if piece == ".." and kept:
-                kept.pop()
+        if piece == "." or piece == "..":
+            if piece == "..":
+                place = place[: max(place.rfind("/"), 0)]
             slash = True
         else:
-            kept.append(piece)
+            place += "/" + piece
             if segments <= DEEPEST:
-                stood.append("/" + "/".join(kept))
+                stood.append(place)
             slash = ends_in_slash
-    plain = "/" + "/".join(kept) + ("/" if kept and slash else "")
-    stood.append(plain)
+    plain = "/" if place == "" else place + "/" if slash else place
+    if not stood or stood[-1] != plain:
+        stood.append(plain)
     return Reading(plain, tuple(stood), segments > DEEPEST)
+
+
+def _unescaped(asked: bytes) -> bytes:
+    """A path's bytes with its escapes read: an escape is the byte it names.
+
+    A sign that two letters of a number do not follow is itself.
+    """
+    before, sign, after = asked.partition(b"%")
+    if not sign:
+        return asked
+    read = bytearray(before)
+    more = True
+    while more:
+        # Each piece is what follows one sign. A path of nothing but
+        # signs is cut into no more of them at once than this, so that
+        # what holds them is no longer for a longer path: the last piece
+        # of a full round is the rest of the path, for the round after.
+        pieces = after.split(b"%", _AT_ONCE)
+        more = len(pieces) > _AT_ONCE
+        if more:
+            after = pieces.pop()
+        for piece in pieces:
+            named = _NAMED.get(piece[:2])
+            if named is None:
+                read += b"%"
+                read += piece
+            else:
+                read += named
+                read += piece[2:]
+    return bytes(read)
 
 
 def plain(path: str | bytes) -> str:

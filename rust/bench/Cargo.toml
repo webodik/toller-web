@@ -1,0 +1,21 @@
+[package]
+name = "site-paths-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Measures what site-paths takes of a request"
+
+# It stands by itself, and measures the package beside it.
+[workspace]
+
+[dependencies]
+actix-web = { version = "4.20", default-features = false }
+axum = { version = "0.8.9", default-features = false }
+site-paths = { path = "..", features = ["axum", "actix"] }
+tokio = { version = "1", features = ["rt"] }
+tower-layer = "0.3"
+tower-service = "0.3"
+
+# As a site is built.
+[profile.release]
+debug = false

@@ -18,6 +18,8 @@ module SitePaths
       raise ArgumentError, "the start of a wall's part names nothing: the whole of a site is `/`" if under && under.to_s.strip.empty?
 
       @base = under && Paths.read(under.to_s).plain.chomp("/")
+      @below = "#{@base}/"
+      @with_a_format = "#{@base}."
       @pattern = match && pattern_of(match)
     end
 
@@ -50,12 +52,13 @@ module SitePaths
 
     def holds?(place)
       return @pattern.match?(place) if @pattern
-      return true if place == @base || place.start_with?("#{@base}/")
+      return true if place == @base || place.start_with?(@below)
+      return false unless place.start_with?(@with_a_format)
 
       # The start of the part with the name of a format after it is the
       # route at the start of the part to a framework that takes such a
       # name after any route, as Rails takes /admin.json for /admin.
-      format = place.start_with?("#{@base}.") ? place[(@base.length + 1)..] : ""
+      format = place[@with_a_format.length..]
       !format.empty? && !format.match?(%r{[./]})
     rescue Regexp::TimeoutError
       # A pattern that was given no more time says neither that the

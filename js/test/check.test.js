@@ -107,11 +107,12 @@ test("a page for a missing path that names the path asked for does not fail a de
   assert.equal(leaking.ok, false);
 });
 
-test("a header that is nearly another with every answer does not fail a deployment that keeps its routes", async (t) => {
+test("a header that is another with nearly every answer does not fail a deployment that keeps its routes, however often it is asked", async (t) => {
   // As a framework's own header is that says how long an answer took:
-  // hardly ever twice the same, and now and then it is. Chance is the
-  // same each time here: the names the check makes up, the order it
-  // asks in, and what the header says.
+  // one of forty numbers here, so that eight answers hardly ever hold
+  // one twice, and sixty hold every one of them again and again. Chance
+  // is the same each time here: the names the check makes up, the order
+  // it asks in, and what the header says.
   let turn = 1;
   t.mock.method(Math, "random", () => (turn = (turn * 1103515245 + 12345) % 2147483648) / 2147483648);
   let took = 7919;
@@ -123,9 +124,33 @@ test("a header that is nearly another with every answer does not fail a deployme
   };
   const here = await site({ before: timed });
   t.after(here.close);
-  const found = await check({ url: here.url, under: "/admin", has: ROUTES, rounds: 8, timing: "off" });
-  assert.equal(found.ok, true, JSON.stringify(found.lines, null, 1));
-  assert.ok(said(found, "note").includes("left out of what is compared, since nearly every answer has another: x-request-id, x-runtime"), JSON.stringify(said(found, "note")));
+  for (const rounds of [8, 60]) {
+    const found = await check({ url: here.url, under: "/admin", has: ROUTES, rounds, timing: "off" });
+    assert.equal(found.ok, true, JSON.stringify(found.lines, null, 1));
+    // The number is compared as one, and the name that is made for
+    // each answer is left out.
+    assert.ok(said(found, "note").includes("compared as numbers, since each is made for its answer: x-runtime"), JSON.stringify(said(found, "note")));
+    assert.ok(said(found, "note").includes("left out of what is compared, since nearly every answer has another: x-request-id"), JSON.stringify(said(found, "note")));
+  }
+});
+
+test("a number that a site says of each answer fails a deployment where it is another at a route", async (t) => {
+  // Every path of the part is answered alike but for the time the site
+  // says the answer took, which is longer where a route was looked up
+  // and found. Whoever asks reads it to the millionth of a second,
+  // however far away they are.
+  let took = 7919;
+  const kept = walled({ under: "/admin", allow: () => false, missing: no_page });
+  const timed = (request, response, next) => {
+    took = (took * 48271) % 2147483647;
+    response.setHeader("x-runtime", `0.00${ROUTES.includes(request.url.split("?")[0]) ? 25 : 15}${10 + (took % 80)}`);
+    kept(request, response, next);
+  };
+  const here = await site({ before: timed });
+  t.after(here.close);
+  const found = await check({ url: here.url, under: "/admin", has: ROUTES, rounds: 12, timing: "off" });
+  assert.equal(found.ok, false, JSON.stringify(found.lines, null, 1));
+  assert.ok(said(found, "fail").some((line) => line.startsWith("to a stranger the number in x-runtime tells that /admin/users is there: 0.0025")), said(found, "fail").join("\n"));
 });
 
 test("a deployment whose answers tell, or that keeps its staff out, fails", async (t) => {

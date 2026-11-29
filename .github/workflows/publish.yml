@@ -2,6 +2,9 @@
 # its tag is pushed, such as `js-v0.1.2`. That publishes nothing: a maintainer looks at the staged version at
 # npmjs.com and approves it there, with two-factor authentication.
 #
+# Before that its tests have to pass, and it may take no more of a
+# request than the release before it.
+#
 # npm knows who asks by the token GitHub gives this workflow (a trusted
 # publisher, set in the package's settings at npmjs.com for this file's
 # name), so the repository holds no secret of npm's, and npm records
@@ -25,6 +28,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # The release before this one is a tag, which is checked out
+          # beside this one and measured on the same machine.
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           # Its npm is new enough to stage and to be a trusted publisher.
@@ -34,4 +41,6 @@ jobs:
       - name: The tag is the version the manifest names
         run: test "js-v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - run: npm test
+      - name: No slower than the release before
+        run: node ../bench/compare.js --tags 'js-v*' --require-release -- node bench/run.js
       - run: npm stage publish

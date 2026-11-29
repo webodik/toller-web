@@ -39,25 +39,17 @@ pub fn plain(path: &str) -> String {
 /// where a path stands and whether it is deeper than paths are read:
 /// with `whole` false its segments are read no further than says that.
 pub(crate) fn read(path: &[u8], whole: bool) -> Reading {
-    // The path's bytes: an escape is the byte it names.
-    let mut bytes = Vec::with_capacity(path.len());
-    let mut at = 0;
-    while at < path.len() {
-        match (path[at], hex(path.get(at + 1)), hex(path.get(at + 2))) {
-            (b'%', Some(high), Some(low)) => {
-                bytes.push(high << 4 | low);
-                at += 3;
-            }
-            (letter, ..) => {
-                bytes.push(letter);
-                at += 1;
-            }
-        }
-    }
+    // Most paths are written as they read, and are read as they are,
+    // with no copy made of them.
+    let respelled;
+    let bytes = if path.iter().all(|&letter| reads_as_written(letter)) {
+        path
+    } else {
+        respelled = respell(path);
+        &respelled
+    };
     // Bytes that are no letter read as the mark for one.
-    let merged = String::from_utf8_lossy(&bytes)
-        .replace('\\', "/")
-        .to_ascii_lowercase();
+    let merged = String::from_utf8_lossy(bytes);
     let ends_in_slash = merged.ends_with('/');
     let mut slash = ends_in_slash;
     // Where the path stands so far.
@@ -100,6 +92,37 @@ pub(crate) fn read(path: &[u8], whole: bool) -> Reading {
         stood,
         deep: segments > DEEPEST,
     }
+}
+
+/// Whether a byte of a path is read as it is written: it begins no
+/// escape, is no backslash, none of the letters A to Z, and no byte
+/// beyond ASCII.
+fn reads_as_written(letter: u8) -> bool {
+    letter.is_ascii() && letter != b'%' && letter != b'\\' && !letter.is_ascii_uppercase()
+}
+
+/// A path's bytes with its escapes read, each as the byte it names, a
+/// backslash as a slash, and the letters A to Z made small. Each of
+/// those is one byte wherever it stands, so they are read before the
+/// bytes are read as letters.
+fn respell(path: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut at = 0;
+    while at < path.len() {
+        let mut letter = path[at];
+        at += 1;
+        if letter == b'%' {
+            if let (Some(high), Some(low)) = (hex(path.get(at)), hex(path.get(at + 1))) {
+                letter = high << 4 | low;
+                at += 2;
+            }
+        }
+        bytes.push(match letter {
+            b'\\' => b'/',
+            _ => letter.to_ascii_lowercase(),
+        });
+    }
+    bytes
 }
 
 /// The number a letter of an escape stands for, where it is one.

@@ -35,8 +35,12 @@ const CUSTOMER: &str = "session=of-a-customer";
 const ROUTES: [&str; 2] = ["/admin/users", "/admin/export.csv"];
 
 /// Other spellings of the staff's routes, and dots where a route has a
-/// parameter, written as a browser would not write them.
-const SPELLED: [&str; 8] = [
+/// parameter, written as a browser would not write them. The last two
+/// are asked with the whole address, as a proxy is asked: a server
+/// finds the route by the path in it all the same.
+const SPELLED: [&str; 10] = [
+    "http://shop.internal/admin/users",
+    "http://shop.internal/admin/%2e%2e/users",
     "//admin/users",
     "/Admin/users",
     "/admin/..",

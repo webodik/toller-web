@@ -67,8 +67,9 @@ module SitePaths
     def spellings(env)
       script = env["SCRIPT_NAME"].to_s.b
       info = env["PATH_INFO"].to_s.b
+      passed = script + info
       sent = [env["REQUEST_URI"], env["REQUEST_PATH"]].filter_map { |target| Paths.sent(target) }
-      spelled = [script + info, Paths.decoded_once(script + info), *sent]
+      spelled = [passed, Paths.decoded_once(passed), *sent]
       unless script.empty?
         spelled.push(info, Paths.decoded_once(info))
         sent.each { |one| spelled << (one.delete_prefix(script).then { |rest| rest.empty? ? "/" : rest }) if one.start_with?(script) }

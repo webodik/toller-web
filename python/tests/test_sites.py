@@ -36,6 +36,9 @@ SERVERS = {
 }
 # Dots where a route has a parameter, written as a browser would not.
 DOTS = ["/admin/..", "/admin/%2e%2e", "/admin/%2e%2e/users", "/admin/.%2E/users", "/admin/..;/users", "/x/../admin/%2e%2e/users"]
+# The staff's routes asked with the whole address, as a proxy is asked:
+# a server may find the route by the path in it all the same.
+WHOLE = ["http://shop.internal/admin/users", "http://shop.internal/admin/%2e%2e/users"]
 
 
 class Site:
@@ -107,6 +110,14 @@ class Sites(unittest.TestCase):
                 self.assertEqual((missing[0], missing[2], missing[3]), (404, "private, no-store", None), name)
                 for path in ["/admin/users", "/admin/x/users", *DOTS]:
                     self.assertEqual(site.asked(path), missing, f"{name}: {path}")
+                # Asked with the whole address, a route is answered as a
+                # name that is not there is when it is asked so. Some
+                # servers find the route by the path in it, where the
+                # wall answers, and some find no route at all.
+                missing_so = site.asked("http://shop.internal/admin/qzvkp")
+                self.assertEqual(missing_so[0], 404, name)
+                for path in WHOLE:
+                    self.assertEqual(site.asked(path), missing_so, f"{name}: {path}")
                 self.assertEqual(site.asked("/admin/users", who.CUSTOMER), missing, name)
                 # It is the page the site itself answers with for a path
                 # it does not have.

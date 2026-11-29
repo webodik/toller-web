@@ -104,6 +104,12 @@ test("a wall on Node's own server decides with the server's request and answers 
   const bare = await fetch(`${alone}/admin/users`);
   assert.equal(bare.status, 404);
   assert.equal(bare.headers.get("cache-control"), "private, no-store");
+  // It is written in one piece, and says how long it is.
+  assert.equal(bare.headers.get("content-type"), "text/plain; charset=utf-8");
+  assert.equal(bare.headers.get("content-length"), "10");
+  assert.equal(await bare.text(), "Not Found\n");
+  const head = await fetch(`${alone}/admin/users`, { method: "HEAD" });
+  assert.deepEqual([head.status, head.headers.get("content-length"), await head.text()], [404, "10", ""]);
   assert.equal(await (await fetch(`${alone}/admin/users`, { headers: { "x-signed-in-as": "staff" } })).text(), "the site");
   assert.equal(await (await fetch(`${alone}/`)).text(), "the site");
 });
@@ -200,4 +206,120 @@ test("a route with a parameter in it is not reached past a wall by dots in the p
   }
   assert.equal(await status("/about"), 200);
   assert.equal(await status("/public/admin"), 200);
+  // A server may be asked with the whole address, as a proxy is, and
+  // such a server finds the route by the path in it all the same. The
+  // wall reads that path as it was written, whatever stands before it.
+  for (const path of ["http://shop.internal/admin/users", "http://shop.internal/admin/%2e%2e/users", "http://shop.internal/x/../admin/%2e%2e/users", "http://staff@shop.internal/admin/users", "http://shop.internal//admin/users", "//admin/users"]) {
+    assert.equal(await status(path), 404, path);
+  }
+  for (const path of ["http://shop.internal/about", "http://shop.internal", "http://shop.internal?at=/admin", "//shop.internal/about", "//staff@admin/about"]) {
+    assert.equal(await status(path), 200, path);
+  }
+});
+
+test("a request that cannot be passed on is the site's where no wall stands, and is kept out where one does", async (t) => {
+  // `TRACE` is a method that a request of the platform's own kind
+  // cannot have, so such a request cannot be handed over. Where a wall
+  // stands it is not known to be let in, wherever it asks.
+  const there = await elsewhere(LIST, { "/.env": { status: 200, body: "APP_ENV=production\n" } });
+  t.after(there.close);
+  const handlers = {
+    "a hand-off": [handed({ host: there.host, key: "k" }), 200],
+    "a wall": [walled({ under: "/admin", allow: () => true }), 404],
+    "a hand-off with a wall": [handed({ host: there.host, key: "k", walls: [{ under: "/admin", allow: () => true }] }), 404],
+  };
+  const { request: ask } = await import("node:http");
+  for (const [which, [handler, status]] of Object.entries(handlers)) {
+    const server = createServer((request, response) => handler(request, response, () => response.end("the site")));
+    await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
+    t.after(() => new Promise((closed) => server.close(closed)));
+    const answered = (method, path) =>
+      new Promise((done) => {
+        ask({ port: server.address().port, host: "127.0.0.1", method, path }, (answer) => {
+          answer.resume();
+          answer.on("end", () => done(answer.statusCode));
+        }).end();
+      });
+    for (const path of ["/.env", "/about", "/admin/users"]) assert.equal(await answered("TRACE", path), status, `${which}: ${path}`);
+    assert.equal(await answered("GET", "/about"), 200, which);
+  }
+  // Nothing of them was passed on, and the hand-off was not put off by
+  // them: the next visitor to one of its paths is answered there.
+  assert.deepEqual(there.came, []);
+  const after = createServer((request, response) => handlers["a hand-off"][0](request, response, () => response.end("the site")));
+  await new Promise((listening) => after.listen(0, "127.0.0.1", listening));
+  t.after(() => new Promise((closed) => after.close(closed)));
+  assert.equal(await (await fetch(`http://127.0.0.1:${after.address().port}/.env`)).text(), "APP_ENV=production\n");
+});
+
+test("on Node a path of the list is one however it is written, and a name where a host stands is no part of it", async (t) => {
+  const there = await elsewhere([...LIST, { path: "/admin/", match: "prefix", model: false, trail: false, answers: false }], {
+    "/.env": { status: 200, body: "APP_ENV=production\n" },
+  });
+  t.after(there.close);
+  const page = (request, response) => {
+    response.statusCode = 404;
+    response.end("the site's own page");
+  };
+  const paths = handed({ host: there.host, key: "k", walls: [{ under: "/admin", allow: () => false, missing: page }] });
+  const server = createServer((request, response) => paths(request, response, () => response.end("the site")));
+  await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
+  t.after(() => new Promise((closed) => server.close(closed)));
+  // Sent as written: `fetch` would tidy each of these before sending.
+  const { request: ask } = await import("node:http");
+  const asked = (path) =>
+    new Promise((done) => {
+      ask({ port: server.address().port, host: "127.0.0.1", path }, async (answer) => {
+        const chunks = [];
+        for await (const chunk of answer) chunks.push(chunk);
+        done(Buffer.concat(chunks).toString());
+      }).end();
+    });
+  assert.equal(await asked("/.env"), "APP_ENV=production\n");
+  // A doubled slash at the start is no host, and the path is the same.
+  assert.equal(await asked("//.env"), "APP_ENV=production\n");
+  assert.equal(await asked("http://shop.internal/.env"), "APP_ENV=production\n");
+  // Whoever is kept out is answered with the site's own page, and the
+  // owner is told, whatever the request names before the path.
+  for (const path of ["/admin/users", "http://shop.internal/admin/users", "http://a:b@shop.internal/admin/users", "//admin/users"]) {
+    assert.equal(await asked(path), "the site's own page", path);
+  }
+  // Here `a@b` is a segment of the path, which is not in the part.
+  assert.equal(await asked("//a@b/admin/users"), "the site");
+  await new Promise((later) => setTimeout(later, 50));
+  assert.deepEqual(
+    there.came.map((sent) => sent.url),
+    ["/.env", "//.env", "/.env", "/admin/", "/admin/", "/admin/", "/admin/"],
+  );
+});
+
+test("on Node the bare answer to a request for the head alone is given no body to write", async () => {
+  // A server on Node sends none of it. What stands where a server's
+  // response stands, in a test or in a server of another kind, may.
+  for (const [method, written] of [["HEAD", undefined], ["GET", "Not Found\n"]]) {
+    const said = {};
+    const response = { setHeader: (name, value) => (said[name] = String(value)), end: (body) => (said.body = body) };
+    await walled({ under: "/admin", allow: () => false })({ method, url: "/admin/users", headers: {} }, response, () => assert.fail("the site was asked"));
+    assert.deepEqual([response.statusCode, said["content-length"], said.body], [404, "10", written], method);
+  }
+});
+
+test("on Node a request that cannot be asked at the address is the site's, and does not put the hand-off to rest", async (t) => {
+  const there = await elsewhere(LIST, { "/.env": { status: 200, body: "APP_ENV=production\n" } });
+  t.after(there.close);
+  const told = [];
+  const paths = handed({ host: there.host, key: "k", failed: (error) => told.push(error) });
+  // No server on Node gives a handler such a browser's name: this is
+  // what stands where a server's request stands and holds one.
+  const nameless = { method: "GET", url: "/.env", headers: { "user-agent": `a${String.fromCharCode(0)}b` }, socket: { remoteAddress: "203.0.113.7" } };
+  let the_sites = 0;
+  await paths(nameless, {}, () => (the_sites += 1));
+  assert.equal(the_sites, 1);
+  assert.equal(told.length, 1);
+  assert.deepEqual(there.came, []);
+  // The next visitor to the path is answered there, at once.
+  const server = createServer((request, response) => paths(request, response, () => response.end("the site")));
+  await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
+  t.after(() => new Promise((closed) => server.close(closed)));
+  assert.equal(await (await fetch(`http://127.0.0.1:${server.address().port}/.env`)).text(), "APP_ENV=production\n");
 });

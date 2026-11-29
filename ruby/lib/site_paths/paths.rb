@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "cgi/escape"
+
 module SitePaths
   # How a path is read.
   #
@@ -27,16 +29,29 @@ module SitePaths
     # its plain form is /users.
     Reading = Struct.new(:plain, :stood, :deep)
 
+    # A backslash, or one of the letters A to Z.
+    OTHERWISE_SPELLED = /[\\A-Z]/n
+    private_constant :OTHERWISE_SPELLED
+
     module_function
 
     # Reads a path as it was asked for, escapes and all. A wall asks only
     # where a path stands and whether it is deeper than paths are read:
     # with `whole` false its segments are read no further than says that.
     def read(path, whole: true)
-      # The path's bytes: an escape is the byte it names. Bytes that are
-      # no letter read as the mark for one.
-      bytes = path.b.gsub(/%(\h\h)/n) { Regexp.last_match(1).hex.chr }
-      merged = bytes.force_encoding(Encoding::UTF_8).scrub("�").tr("\\", "/").downcase(:ascii)
+      # The path's bytes: an escape is the byte it names, and a sign
+      # that two letters of a number do not follow is itself. Ruby's own
+      # reading of escapes does that, and many times quicker than a
+      # pattern does, which matters for an address that is all escapes.
+      bytes = path.b
+      bytes = CGI.unescapeURIComponent(bytes, Encoding::BINARY) if bytes.include?("%")
+      # A backslash and the letters A to Z are one byte each wherever
+      # they stand, so they are read before the bytes are read as
+      # letters. Most paths have neither, and are left as they are.
+      bytes.tr!("\\\\A-Z", "/a-z") if bytes.match?(OTHERWISE_SPELLED)
+      # Bytes that are no letter read as the mark for one.
+      bytes.force_encoding(Encoding::UTF_8)
+      merged = bytes.valid_encoding? ? bytes : bytes.scrub("�")
       ends_in_slash = merged.end_with?("/")
       slash = ends_in_slash
       # Where the path stands so far. It is added to as it is, and not
@@ -45,14 +60,15 @@ module SitePaths
       place = +""
       stood = []
       segments = 0
-      merged.scan(%r{[^/]+}) do |segment|
-        piece = segment.split(";", 2).first.to_s
+      merged.each_line("/", chomp: true) do |segment|
+        parameters = segment.index(";")
+        piece = parameters ? segment[0, parameters] : segment
         next if piece.empty?
 
         segments += 1
         break if !whole && segments > DEEPEST
 
-        if [".", ".."].include?(piece)
+        if piece == "." || piece == ".."
           place.slice!((place.rindex("/") || 0)..) if piece == ".."
           slash = true
           next
@@ -70,7 +86,7 @@ module SitePaths
     # A percent sign in it is a percent sign that was asked for, and not
     # the start of an escape: reading it as one would decode twice.
     def decoded_once(path)
-      path.b.gsub("%", "%25")
+      path.include?("%") ? path.b.gsub("%", "%25") : path
     end
 
     # The path of an address as it was sent, where it has one. A proxy is
@@ -79,7 +95,9 @@ module SitePaths
     def sent(target)
       # As bytes: a server may say that an address is letters where it
       # holds bytes that are none.
-      path = target.to_s.b.split("?", 2).first.to_s
+      path = target.to_s.b
+      query = path.index("?")
+      path = path[0, query] if query
       return path if path.start_with?("/")
 
       after = path.split("://", 2)[1]

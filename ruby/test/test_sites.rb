@@ -94,6 +94,9 @@ class TestSites < Minitest::Test
   SITES = %w[sinatra rails].freeze
   # Dots where a route has a parameter, written as a browser would not.
   DOTS = ["/admin/..", "/admin/%2e%2e", "/admin/%2e%2e/users", "/admin/.%2E/users", "/admin/..;/users", "/x/../admin/%2e%2e/users"].freeze
+  # The staff's routes asked with the whole address, as a proxy is
+  # asked: a server finds the route by the path in it all the same.
+  WHOLE = ["http://shop.internal/admin/users", "http://shop.internal/admin/%2e%2e/users"].freeze
 
   def site(name, wall)
     one = Site.new(name, wall)
@@ -118,7 +121,7 @@ class TestSites < Minitest::Test
         # between may keep what a caller who is kept out got.
         missing = one.asked("/admin/qzvkp")
         assert_equal [404, "private, no-store", nil], missing.to_a.values_at(0, 2, 3), one.log
-        ["/admin/users", "/admin/x/users", "/admin/users/", *DOTS].each { |path| assert_equal missing.to_a.first(4), one.asked(path).to_a.first(4), path }
+        ["/admin/users", "/admin/x/users", "/admin/users/", *DOTS, *WHOLE].each { |path| assert_equal missing.to_a.first(4), one.asked(path).to_a.first(4), path }
         assert_equal missing.to_a.first(4), one.asked("/admin/users", one.cookie("customer")).to_a.first(4)
         # On Rails a session is read without being made: a stranger who
         # is kept out leaves none and gets no cookie. Sinatra itself

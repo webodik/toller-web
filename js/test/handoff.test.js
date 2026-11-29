@@ -515,6 +515,40 @@ test("of a caller a wall keeps out, the owner is told the part and nothing of wh
   assert.equal(there.came[0].headers.cookie, undefined);
 });
 
+test("whatever goes wrong in telling the owner of a caller who is kept out, the caller is answered as one who is", async (t) => {
+  const there = await elsewhere(QUIET);
+  t.after(there.close);
+  const went_wrong = [];
+  const handle = handoff({ host: there.host, key: KEY, failed: (error) => went_wrong.push(error.message), walls: [{ under: "/api/v1/admin", allow: () => false }] });
+  await handle(get("/"), from("203.0.113.7"));
+  const answer = await handle(get("/api/v1/admin/customers"), {
+    address: "203.0.113.7",
+    waitUntil: () => {
+      throw new Error("the platform would not wait");
+    },
+  });
+  // An answer of another kind, as the failure itself would be, would
+  // say that the part is one the owner is told of.
+  assert.equal(answer?.status, 404);
+  assert.equal(await answer.text(), "Not Found\n");
+  assert.deepEqual(went_wrong, ["the platform would not wait"]);
+});
+
+test("the time a decision may take begins as it is asked for, and not as it gives what is awaited", async () => {
+  // A decision that works for a while before it awaits anything has
+  // used that much of its time, and is not given it again.
+  const works_then_waits = () => {
+    const until = performance.now() + 150;
+    while (performance.now() < until);
+    return new Promise(() => {});
+  };
+  const began = performance.now();
+  const answer = await wall({ under: "/admin", allow: works_then_waits, patience: 200, failed: () => {} })(get("/admin/users"));
+  const took = Math.round(performance.now() - began);
+  assert.equal(answer?.status, 404);
+  assert.ok(took < 300, `the caller waited ${took} ms for a decision that had 200`);
+});
+
 test("no more than a few requests are on their way at once, and the owner's log is told how many were not sent", async (t) => {
   const there = await elsewhere(QUIET);
   t.after(there.close);
