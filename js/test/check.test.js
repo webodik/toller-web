@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -426,3 +427,30 @@ test("the command says how it is used, takes a word with its value in one, and s
   const left_out = await run(...words, "--ignore", "X-Served-From");
   assert.equal(left_out.code, 0, left_out.stdout + left_out.stderr);
 });
+
+test("the README names the check of the version it is in", async () => {
+  // Whoever has no JavaScript project is told to run the check of a
+  // version they chose, and reads which in the version they installed.
+  const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const named = (await readFile(new URL("../README.md", import.meta.url), "utf8")).match(/site-paths@[0-9][^\s`]*/g);
+  assert.deepEqual([...new Set(named)], [`site-paths@${version}`]);
+});
+
+test(
+  "the package is taken with `require` as with `import`",
+  { skip: !process.features.require_module && "this Node.js takes no ES module with `require`" },
+  async () => {
+    // A site that is written with `require` asks for the package by its
+    // name. Asked in a process of its own: Node.js 22 writes a warning
+    // of it.
+    const asked = 'for (const name of ["site-paths", "site-paths/node", "site-paths/check"]) console.log(Object.keys(require(name)).sort().join(" "));';
+    const { code, stdout, stderr } = await new Promise((ended) => {
+      const directory = fileURLToPath(new URL("..", import.meta.url));
+      execFile(process.execPath, ["--input-type=commonjs", "-e", asked], { cwd: directory }, (error, stdout, stderr) =>
+        ended({ code: error ? error.code : 0, stdout, stderr }),
+      );
+    });
+    assert.equal(code, 0, stderr);
+    assert.deepEqual(stdout.trim().split("\n"), ["handoff plain wall", "handed walled", "check"]);
+  },
+);
