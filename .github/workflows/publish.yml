@@ -2,13 +2,19 @@
 # its tag is pushed, such as `js-v0.1.2`. That publishes nothing: a maintainer looks at the staged version at
 # npmjs.com and approves it there, with two-factor authentication.
 #
-# Before that its tests have to pass, and it may take no more of a
-# request than the release before it.
+# The package is packed and tried first: the tag has to be the version
+# it names, on a commit of `main`; its tests have to pass, it may take
+# no more of a request than the release before it, and the packed
+# archive has to hold the files that were tried and no other. That job
+# may read the repository and nothing more. The archive is packed and
+# handed on before anything else is run there, so that nothing a test
+# runs can change it, and it is that archive, and nothing made anew,
+# which the second job stages.
 #
-# npm knows who asks by the token GitHub gives this workflow (a trusted
+# npm knows who asks by the token GitHub gives the second job (a trusted
 # publisher, set in the package's settings at npmjs.com for this file's
 # name), so the repository holds no secret of npm's, and npm records
-# where the version was built.
+# where the version was built. That job runs nothing of the package's.
 name: publish
 
 on:
@@ -17,30 +23,64 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-
-defaults:
-  run:
-    working-directory: js
 
 jobs:
-  stage:
+  build:
+    name: Pack and try the package
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: js
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          persist-credentials: false
           # The release before this one is a tag, which is checked out
           # beside this one and measured on the same machine.
           fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: The tag is the version the manifest names
+        run: test "js-v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - name: The tagged commit is one of main's
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: The archive is packed, and handed on before anything else is run here
+        run: |
+          mkdir "$RUNNER_TEMP/packed"
+          npm pack --pack-destination "$RUNNER_TEMP/packed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/packed/
+          if-no-files-found: error
+      - run: npm test
+      - name: No slower than the release before
+        run: node ../bench/compare.js --tags 'js-v*' --require-release -- node bench/run.js
+      - name: The archive holds the package's files, each as it was tried, and no other
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP"/packed/site-paths-*.tgz -C "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP/unpacked/package"
+          # The same names both ways: none missing and none beside.
+          diff <(find . -type f | sed 's|^\./||' | sort) <(git -C "$GITHUB_WORKSPACE/js" ls-files src bin package.json README.md LICENSE | sort)
+          find . -type f | while read -r held; do cmp "$held" "$GITHUB_WORKSPACE/js/$held"; done
+
+  stage:
+    name: Stage at npm
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           # Its npm is new enough to stage and to be a trusted publisher.
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: The tag is the version the manifest names
-        run: test "js-v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
-      - run: npm test
-      - name: No slower than the release before
-        run: node ../bench/compare.js --tags 'js-v*' --require-release -- node bench/run.js
-      - run: npm stage publish
+      - run: npm stage publish ./site-paths-*.tgz

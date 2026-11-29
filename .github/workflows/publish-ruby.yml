@@ -2,10 +2,12 @@
 # pushed, such as `rb-v0.1.0`.
 #
 # The gem is built and tried first: the tag has to be the version it
-# names, its tests have to pass, it may take no more of a request than
-# the release before it, and the gem has to hold the files that were
-# tried and no other, so that what is pushed is what was tried. The
-# push then waits for a maintainer to approve it at GitHub (the
+# names, on a commit of `main`; its tests have to pass, it may take no
+# more of a request than the release before it, and the gem has to hold
+# the files that were tried and no other, so that what is pushed is
+# what was tried. It is built by Ruby's own tools and handed on before
+# any other gem is installed there, so that nothing a test brings can
+# change it. The push then waits for a maintainer to approve it at GitHub (the
 # environment `rubygems`), and RubyGems knows who pushes by the token
 # GitHub gives this workflow (a trusted publisher), so the repository
 # holds no secret of RubyGems'.
@@ -35,16 +37,23 @@ jobs:
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: "3.4"
-          bundler-cache: true
-          working-directory: ruby
       - name: The tag is the version the gem names
         run: test "rb-v$(ruby -Ilib -e 'require "site_paths/version"; print SitePaths::VERSION')" = "$GITHUB_REF_NAME"
+      - name: The tagged commit is one of main's
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: The gem is built, and handed on before any other gem is installed here
+        run: gem build site_paths.gemspec --strict
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ruby-gem
+          path: ruby/site_paths-*.gem
+          if-no-files-found: error
+      - run: bundle install --jobs 4
       - run: bundle exec rake test
         env:
           SITE_PATHS_CHECK: node ../js/bin/check.js
       - name: No slower than the release before
         run: node ../bench/compare.js --tags 'rb-v*' --require-release -- ruby -Ilib bench/run.rb
-      - run: gem build site_paths.gemspec --strict
       - name: The gem holds the package's files, each as it was tried, and no other
         run: |
           gem unpack site_paths-*.gem --target "$RUNNER_TEMP/unpacked"
@@ -64,11 +73,6 @@ jobs:
           for tests in test/test_paths.rb test/test_wall.rb; do
             GEM_PATH="$RUNNER_TEMP/installed:$(gem env gemdir)" BUNDLE_GEMFILE= ruby -w "$tests"
           done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ruby-gem
-          path: ruby/site_paths-*.gem
-          if-no-files-found: error
 
   publish:
     name: Push to RubyGems

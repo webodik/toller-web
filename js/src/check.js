@@ -195,7 +195,10 @@ export async function check({
       say("pass", `${who} answered at ${path} (${answer.status})`);
       return true;
     }
-    const to = answer.headers.find(([name]) => name === "location")?.[1];
+    // Where to, without what follows the path: the address of a
+    // sign-in may hold what is one caller's own, and what the check
+    // writes may be read by more than the owner.
+    const to = answer.headers.find(([name]) => name === "location")?.[1].split(/[?#]/)[0];
     if (answer.status >= 300 && answer.status < 400) {
       say("fail", `${who} not answered at ${path} but sent to ${to ?? "another address"} (${answer.status}): what ${sends} is not taken`);
     } else {

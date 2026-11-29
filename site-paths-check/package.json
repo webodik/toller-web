@@ -1,0 +1,26 @@
+{
+  "name": "site-paths-check",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "description": "Holds the name of the command site-paths-check, which is in the package site-paths: npx -p site-paths site-paths-check. This package checks nothing.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/webodik/toller-web.git",
+    "directory": "site-paths-check"
+  },
+  "bugs": "https://github.com/webodik/toller-web/issues",
+  "homepage": "https://github.com/webodik/toller-web/tree/main/site-paths-check#readme",
+  "type": "module",
+  "bin": {
+    "site-paths-check": "bin/check.js"
+  },
+  "files": [
+    "bin"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/check.test.js"
+  }
+}

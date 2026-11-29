@@ -2,14 +2,17 @@
 # pushed, such as `rs-v0.1.1`.
 #
 # The package is tried first: the tag has to be the version it names,
-# its tests have to pass, it may take no more of a request than the
+# on a commit of `main`; its tests have to pass, it may take no more of a request than the
 # release before it, and the package as it would be published has to
 # hold the files that were tried and no other, and pass its own tests
 # away from the repository. The upload then waits for a
 # maintainer to approve it at GitHub (the environment `crates-io`), and
 # crates.io knows who publishes by the token GitHub gives this workflow
 # (a trusted publisher), so the repository holds no secret of
-# crates.io's.
+# crates.io's. The job that holds that token packs the commit and
+# uploads it, and builds nothing: what the package depends on is built
+# and run in the job before, which may read the repository and nothing
+# more.
 #
 # The first version, 0.1.0, was published with its owner's own token:
 # crates.io gives a workflow a token only for a crate that is there.
@@ -47,6 +50,8 @@ jobs:
           node-version: 24
       - name: The tag is the version the package names
         run: test "rs-v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$GITHUB_REF_NAME"
+      - name: The tagged commit is one of main's
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - run: cargo test --all-features -- --include-ignored
         env:
           SITE_PATHS_CHECK: node ../js/bin/check.js
@@ -84,8 +89,9 @@ jobs:
           persist-credentials: false
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
-      # cargo makes the package anew from the commit that was tried,
-      # and builds it before it uploads it.
-      - run: cargo publish --all-features
+      # cargo makes the package anew from the commit that was tried.
+      # It is not built here, where the token is: the job before built
+      # it and tried it.
+      - run: cargo publish --no-verify
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

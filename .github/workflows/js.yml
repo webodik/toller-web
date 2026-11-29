@@ -31,6 +31,10 @@ jobs:
           package-manager-cache: false
       # The package depends on nothing, so there is nothing to install.
       - run: npm test
+      # The package that holds the name of the check's command, and
+      # checks nothing.
+      - run: npm test
+        working-directory: site-paths-check
 
   types:
     name: Type declarations

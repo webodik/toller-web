@@ -68,11 +68,20 @@ look the same. Staff go on to your routes as before.
 when a later change lets an answer tell again.
 
 ```yaml
+- run: npm ci
 - name: The deployment gives no private route away
-  run: npx -p site-paths site-paths-check --url "$PREVIEW_URL" --under /admin --has /admin/reports
+  run: node_modules/.bin/site-paths-check --url "$PREVIEW_URL" --under /admin --has /admin/reports
   env:
     WALL_STAFF: ${{ secrets.STAFF_SESSION_HEADER }}
 ```
+
+That runs the check your lockfile names and fetches nothing as the
+step runs: what is given the staff's session should be a version you
+chose. Make that session for the check alone, on a preview and not on
+the site your customers use, and let it run out soon. What the check
+writes names the routes you asked it for and says what tells them, so
+where the log of your tests is public, as in a public repository, run
+it somewhere that is not.
 
 ## The wall
 
@@ -189,9 +198,17 @@ request and response. Elsewhere (`wall`), `allow` is given the
 
 ```sh
 WALL_STAFF="cookie: session=…" WALL_CUSTOMER="cookie: session=…" \
-  npx -p site-paths site-paths-check --url https://staging.shop.example \
+  node_modules/.bin/site-paths-check --url https://staging.shop.example \
     --under /admin --has /admin/reports --has /admin/export.csv --customer-can /account
 ```
+
+That is the check as your project has it installed. Where the site is
+no JavaScript project, `npx -p site-paths@0.1.6 site-paths-check` runs
+it: name the version, so that what is given a session is a version you
+chose and not whichever is the newest that day. Without `-p
+site-paths` npm is asked for a package named as the command is, which
+is [one of ours](../site-paths-check) that says where the check is and
+checks nothing.
 
 It asks for each route you name with `--has` and for two made-up names
 of the same shape beside it, twenty times each and in no order, and
@@ -304,6 +321,12 @@ against the platform's own `Request` and `Response`, and have not yet
 been run on a runtime other than Node.js.
 
 ## Changes
+
+**0.1.7.** Where a caller you named is sent to sign in, the check
+writes the path it was sent to and not what follows the path: the
+address of a sign-in may hold what is one caller's own, and what the
+check writes may be read by more than you. Nothing of the walls or the
+hand-off has changed.
 
 **0.1.6.** A way past a wall on Node is closed. A server may be asked
 with the whole address, as a proxy is: `GET

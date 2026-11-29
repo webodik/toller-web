@@ -61,8 +61,15 @@ keeps everybody out, your staff among them, so give it what one of the
 staff sends:
 
 ```sh
-WALL_STAFF="cookie: _shop_session=..." npx -p site-paths site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+WALL_STAFF="cookie: _shop_session=..." npx -p site-paths@0.1.6 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
+
+The version is named so that what is given a session of your staff's
+is a version you chose, and not whichever is the newest that day. Make
+that session for the check alone, on a preview and not on the site
+your customers use, and let it run out soon. What the check writes
+names the routes you asked it for and says what tells them, so run it
+where the log is yours alone to read.
 
 ## What a wall keeps
 

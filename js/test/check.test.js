@@ -290,11 +290,14 @@ test("one route among many that tells is not hidden by the others", async (t) =>
 
 test("a caller who is only sent to sign in is not taken for one who is answered", async (t) => {
   // What the staff and the customer send has run out: the site sends
-  // both to its sign-in page.
+  // both to its sign-in page, and says there where they came from and
+  // what the sign-in is to hand back. Of that address the check writes
+  // the path alone: its output may be read by more than the site's
+  // owner.
   const to_sign_in = (request, response, next) => {
     if (!request.url.startsWith("/admin") && request.url !== "/account") return next();
     response.statusCode = 302;
-    response.setHeader("location", "/sign-in");
+    response.setHeader("location", `/sign-in?next=${encodeURIComponent(request.url)}&state=k3v9q#form`);
     response.end();
   };
   const here = await site({ before: to_sign_in });
@@ -304,6 +307,7 @@ test("a caller who is only sent to sign in is not taken for one who is answered"
   const failed = said(found, "fail");
   assert.ok(failed.includes("the staff are not answered at /admin/users but sent to /sign-in (302): what the staff send is not taken"), failed.join("\n"));
   assert.ok(failed.includes("a customer is not answered at /account but sent to /sign-in (302): what a customer sends is not taken"), failed.join("\n"));
+  assert.doesNotMatch(found.lines.map((line) => line.text).join("\n"), /next=|k3v9q|#form/);
 });
 
 test("a cache between that gives one caller's answer to the next fails, whoever asked first", async (t) => {
