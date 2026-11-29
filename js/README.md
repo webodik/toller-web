@@ -203,7 +203,7 @@ WALL_STAFF="cookie: session=…" WALL_CUSTOMER="cookie: session=…" \
 ```
 
 That is the check as your project has it installed. Where the site is
-no JavaScript project, `npx -p site-paths@0.1.6 site-paths-check` runs
+no JavaScript project, `npx -p site-paths@0.1.7 site-paths-check` runs
 it: name the version, so that what is given a session is a version you
 chose and not whichever is the newest that day. Without `-p
 site-paths` npm is asked for a package named as the command is, which

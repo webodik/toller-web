@@ -61,7 +61,7 @@ keeps everybody out, your staff among them, so give it what one of the
 staff sends:
 
 ```sh
-WALL_STAFF="cookie: _shop_session=..." npx -p site-paths@0.1.6 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+WALL_STAFF="cookie: _shop_session=..." npx -p site-paths@0.1.7 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
 The version is named so that what is given a session of your staff's

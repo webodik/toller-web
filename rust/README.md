@@ -135,7 +135,7 @@ decision keeps everybody out, your staff among them, so give it what
 one of the staff sends:
 
 ```sh
-WALL_STAFF="cookie: session=..." npx -p site-paths@0.1.6 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+WALL_STAFF="cookie: session=..." npx -p site-paths@0.1.7 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
 The version is named so that what is given a session of your staff's
@@ -393,7 +393,7 @@ Rust. The tests that have the check ask each site are left out unless
 they are asked for, and need Node.js:
 
 ```sh
-SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.6 site-paths-check" cargo test --all-features -- --include-ignored
+SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.7 site-paths-check" cargo test --all-features -- --include-ignored
 ```
 
 ## Changes
