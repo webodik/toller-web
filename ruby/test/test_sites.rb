@@ -8,7 +8,7 @@
 # `SITE_PATHS_CHECK` names it, with its version, so that the tests fetch
 # and run nothing by themselves:
 #
-#     SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.7 site-paths-check" bundle exec rake test
+#     SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.9 site-paths-check" bundle exec rake test
 #
 # Where it is not named, the tests that need it are skipped, except
 # where the tests run for everybody (`CI` is set): there it has to be
@@ -20,6 +20,7 @@ require "rbconfig"
 require "shellwords"
 require "socket"
 require "tempfile"
+require_relative "sites/who"
 
 # One of the small sites behind Puma, for as long as a test asks it.
 class Site
@@ -88,6 +89,16 @@ class Site
     said, ended = Open3.capture2e({ "WALL_STAFF" => "cookie: #{cookie("staff")}", "WALL_CUSTOMER" => "cookie: #{cookie("customer")}" }, *check, *told)
     [ended.exitstatus, said]
   end
+
+  # Runs the check at one customer's order, held against numbers no
+  # order has: its owner as the caller who is let in, the other customer
+  # as the one who is not.
+  def checked_at_an_order(check, number, owner, other)
+    told = ["--url", address, "--under", "/orders", "--customer-can", "/account", "--rounds", "8", "--timing", "warn",
+            "--has", "/orders/#{number}", "--shows", Who::ORDERS[number][1]] + Who::NO_ORDERS.flat_map { |name| ["--has-not", name] }
+    said, ended = Open3.capture2e({ "WALL_STAFF" => "cookie: #{cookie(owner)}", "WALL_CUSTOMER" => "cookie: #{cookie(other)}" }, *check, *told)
+    [ended.exitstatus, said]
+  end
 end
 
 class TestSites < Minitest::Test
@@ -97,6 +108,11 @@ class TestSites < Minitest::Test
   # The staff's routes asked with the whole address, as a proxy is
   # asked: a server finds the route by the path in it all the same.
   WHOLE = ["http://shop.internal/admin/users", "http://shop.internal/admin/%2e%2e/users"].freeze
+  # Other ways to write the address of one customer's order, and what
+  # lies below it. Rails finds the order by some of them, and Sinatra
+  # tidies some before its routes and the wall read them. Whoever may
+  # not read the order is answered with it at none of them.
+  SPELLED = ["/Orders/17", "/orders//17", "/orders/17/", "/orders/17/items", "/orders/17;v=1", "/orders/18/../17", "/orders/18%2F..%2F17", "/orders/017", "/orders/17.json"].freeze
 
   def site(name, wall)
     one = Site.new(name, wall)
@@ -142,6 +158,66 @@ class TestSites < Minitest::Test
       site(name, "on") do |one|
         code, said = one.checked(command)
         assert_equal 0, code, said
+      end
+    end
+
+    define_method(:"test_behind_a_wall_for_single_orders_only_its_owner_and_the_staff_are_answered_at_one_on_#{name}") do
+      site(name, "on") do |one|
+        customer, another, staff = %w[customer another staff].map { |who| one.cookie(who) }
+        # Another customer and a stranger are answered at an order as at
+        # a number no order has, and no cache between may keep it.
+        [another, nil].each do |caller|
+          missing = one.asked(Who::NO_ORDERS.first, caller)
+          assert_equal [404, "private, no-store", nil], missing.to_a.values_at(0, 2, 3), one.log
+          assert_equal missing.to_a.first(4), one.asked("/orders/17", caller).to_a.first(4)
+        end
+        # Each owner is answered with their own order, and so are the staff.
+        assert_equal [200, "order A-1042"], one.asked("/orders/17", customer).to_a.first(2), one.log
+        assert_equal [200, "order B-2001"], one.asked("/orders/18", another).to_a.first(2)
+        assert_equal [200, "order A-1042"], one.asked("/orders/17", staff).to_a.first(2)
+        # The owner at a number no order has is answered as anybody is there.
+        assert_equal one.asked(Who::NO_ORDERS.first, another).to_a.first(4), one.asked(Who::NO_ORDERS.first, customer).to_a.first(4)
+        # However an order's address is written, whoever may not read
+        # the order is told that nothing is there. Its owner and the
+        # staff are answered with that order or told the same: never
+        # with another order.
+        SPELLED.each do |path|
+          [another, nil].each do |caller|
+            answer = one.asked(path, caller)
+            assert_equal 404, answer.status, path
+            refute_includes answer.body, "order ", path
+          end
+          [customer, staff].each do |caller|
+            answer = one.asked(path, caller)
+            assert_includes [[200, "order A-1042"], [404, answer.body]], [answer.status, answer.body], path
+            refute_includes answer.body, "B-2001", path
+          end
+        end
+        # The list of one's own orders is the site's, and not the wall's.
+        assert_equal [200, "your orders"], one.asked("/orders", customer).to_a.first(2)
+        assert_equal [401, "sign in"], one.asked("/orders").to_a.first(2)
+      end
+    end
+
+    define_method(:"test_behind_a_wall_for_single_orders_the_check_finds_nothing_that_tells_whichever_customer_asks_on_#{name}") do
+      command = check
+      site(name, "on") do |one|
+        [%w[17 customer another], %w[18 another customer]].each do |number, owner, other|
+          code, said = one.checked_at_an_order(command, number, owner, other)
+          assert_equal 0, code, said
+          assert_includes said, "what the staff are answered at /orders/#{number} shows what it was said to"
+          # What an order says is written nowhere.
+          refute_includes said, Who::ORDERS[number][1]
+        end
+      end
+    end
+
+    define_method(:"test_with_no_wall_the_check_fails_at_an_order_on_#{name}") do
+      command = check
+      site(name, "off") do |one|
+        code, said = one.checked_at_an_order(command, "17", "customer", "another")
+        assert_equal 1, code, said
+        assert_includes said, "a customer is answered 200 at /orders/17: it is served to whoever asks"
       end
     end
 

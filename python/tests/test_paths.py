@@ -44,6 +44,12 @@ class Reading(unittest.TestCase):
         self.assertFalse(maps.covers([read("/assets/app.js")]))
         # A pattern may be given as its text.
         self.assertTrue(Part(match=r"^/internal/").covers([read("/Internal/ops")]))
+        # A path is read in small letters, so a pattern is tried in
+        # either case: one with a capital would fit nothing as it is
+        # written, and its wall would keep nothing.
+        for pattern, path in [(r"^/Orders/[^/]+$", "/Orders/17"), (r"^/Orders/[^/]+$", "/orders/17"), (re.compile(r"^/invoices/INV-[A-Z]{2}\d+$"), "/invoices/INV-AB12")]:
+            self.assertTrue(Part(match=pattern).covers([read(path)]), f"{pattern} at {path}")
+            self.assertFalse(Part(match=pattern).covers([read("/about")]))
 
     def test_a_part_is_under_a_path_or_fits_a_pattern_and_not_both(self):
         for wrong in ({}, {"under": "/admin", "match": "x"}):

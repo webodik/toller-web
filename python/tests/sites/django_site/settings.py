@@ -15,4 +15,5 @@ USE_TZ = True
 MIDDLEWARE = ["tests.sites.django_site.site.signed_in"]
 if os.environ.get("WALL") != "off":
     MIDDLEWARE.append("tests.sites.django_site.site.staff_only")
+    MIDDLEWARE.append("tests.sites.django_site.site.single_orders")
 MIDDLEWARE.append("django.middleware.common.CommonMiddleware")

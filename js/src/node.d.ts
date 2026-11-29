@@ -18,6 +18,11 @@ export type WallSettings<Request extends Asked = Asked, Response = unknown> = Pa
   patience?: number;
   /** Told of what went wrong in `allow` or `missing`. Left out, it is written with `console.error`. */
   failed?: (error: unknown) => void;
+  /**
+   * For a hand-off: the path of the site's list at which the owner is told of a caller this wall keeps out.
+   * It is then the wall's alone: what is asked under it and no wall keeps is the site's, and nothing of it is passed on.
+   */
+  told?: string;
 };
 
 /** A handler of Node's kind, as Express and others take it. */

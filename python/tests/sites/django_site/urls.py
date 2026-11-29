@@ -11,6 +11,8 @@ urlpatterns = [
     path("admin/reports/", site.staff),
     path("about/", site.page),
     path("admin/<str:tenant>/users", site.staff),
+    path("orders", site.orders),
+    path("orders/<str:number>", site.order),
 ]
 
 # The site's own page for a path it does not have, which a wall answers

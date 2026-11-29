@@ -56,8 +56,9 @@ sees the request. Whoever is not let in gets what your site answers for
 a path it does not have, for every path of the part. Whoever is let in
 goes on to your routes, where your own permissions decide as before.
 
-In the same lab, with nothing in front, the automated tools named
-every staff interface that was there. Behind this package's wall, seven
+In the same lab, with nothing in front, two such tools named every
+staff interface that was there, in each of seven runs on two models.
+Behind this package's wall, seven
 runs by two such tools on two models, four as a stranger and three as a
 signed-in customer, could not tell for any of the eight whether it
 exists, though they had been given this package's code and told what

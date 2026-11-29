@@ -18,6 +18,17 @@
 //   url       the deployment
 //   under     the start of the part that is kept
 //   has       routes of that part that the deployment has
+//   hasNot    names of that part that the deployment does not have, to
+//             hold the routes in their folder against in place of
+//             made-up names. A made-up name does not do beside a record:
+//             an order's number is held against a number that no order
+//             has, and only the site's owner knows one
+//   shows     for a route in `has`, something its answer says when it
+//             is the answer that was meant, and no other answer says: a
+//             caller who is let in and answered without it, at first or
+//             after others have asked, was answered with something
+//             else, and a caller who is kept out and answered with it
+//             was given it. It needs `staff`, and is never written out
 //   staff     what a caller who is let in sends, as one header line
 //             ("cookie: session=…"). Left out, nobody is asked as staff
 //   customer  what an ordinary signed-in caller sends, likewise
@@ -154,6 +165,8 @@ export async function check({
   url,
   under,
   has,
+  hasNot = [],
+  shows = {},
   staff,
   customer,
   customerCan,
@@ -168,15 +181,33 @@ export async function check({
   }
   const base = without_slashes_at_the_end(url);
   const start = without_slashes_at_the_end(under);
-  for (const path of has) {
+  for (const path of [...has, ...hasNot]) {
     if (path !== start && !path.startsWith(start + "/")) throw new TypeError(`${path} is not under ${under}`);
   }
+  // A name stands beside the routes of its own folder.
+  const folder = (path) => path.slice(0, path.lastIndexOf("/") + 1);
+  for (const name of hasNot) {
+    if (has.includes(name)) throw new TypeError(`${name} is named as there and as not there`);
+    if (!has.some((path) => folder(path) === folder(name))) throw new TypeError(`${name} stands beside no route that was named as there`);
+  }
+  for (const [path, words] of Object.entries(shows)) {
+    if (!has.includes(path)) throw new TypeError(`what ${path} shows was said, and it was not named as there`);
+    // No words are in every answer.
+    if (typeof words !== "string" || words.trim() === "") throw new TypeError(`what ${path} shows was said to be nothing`);
+  }
+  // With no round nothing is asked, and nothing found says nothing.
+  if (!Number.isInteger(rounds) || rounds < 1) throw new TypeError("how often each path is asked for is a whole number above nought");
   const lines = [];
   const say = (level, text) => lines.push({ level, text });
   const callers = [["a stranger", null]];
   const as_customer = header_of(customer, "a customer");
   if (as_customer) callers.push(["a customer", as_customer]);
   const as_staff = header_of(staff, "the staff");
+  // What a route shows is looked for in what a caller who is let in is
+  // answered: with nobody to ask as, nothing would be looked for.
+  if (Object.keys(shows).length > 0 && !as_staff) {
+    throw new TypeError("what a route shows is asked of a caller who is let in, and none was named");
+  }
   const dropped = new Set(ignore.map((name) => name.toLowerCase()));
 
   // How many letters of each path's answer to GET are the path itself,
@@ -184,7 +215,7 @@ export async function check({
   const said_back = new Map();
   // One request: what was answered first, with nothing followed, and
   // how long it took to have all of it. The body is kept with the path
-  // taken out of it.
+  // taken out of it, and whether it says what the path was said to show.
   async function ask(path, header, method = "GET") {
     const began = performance.now();
     const answer = await fetch(base + path, { method, redirect: "manual", headers: header ? { [header[0]]: header[1] } : {} });
@@ -194,7 +225,8 @@ export async function check({
     const without = text.replaceAll(path, "");
     if (method === "GET") said_back.set(path, text.length - without.length);
     const body = `${without.length} letters ${await digest(new TextEncoder().encode(without))}`;
-    return { path, status: answer.status, headers: [...answer.headers], body, took };
+    const shown = shows[path] === undefined ? undefined : text.includes(shows[path]);
+    return { path, status: answer.status, headers: [...answer.headers], body, took, shown };
   }
 
   say("note", `${base}: what is under ${under}, asked ${rounds} times a path`);
@@ -235,7 +267,14 @@ export async function check({
   if (as_staff) {
     for (const path of has) {
       const answer = await ask(path, as_staff);
-      if (answered("the staff are", path, answer, "the staff send", `the staff are kept out of ${path}`)) staff_at.add(path);
+      // An answer is not the route's own for being one: where it was
+      // said what the route shows, an answer without it is another.
+      if (answer.status >= 200 && answer.status < 300 && answer.shown === false) {
+        say("fail", `the staff are answered at ${path} (${answer.status}), and not with what it was said to show: it is another answer than the one that was meant`);
+      } else if (answered("the staff are", path, answer, "the staff send", `the staff are kept out of ${path}`)) {
+        staff_at.add(path);
+        if (answer.shown) say("pass", `what the staff are answered at ${path} shows what it was said to`);
+      }
       const cached = kept_by_a_cache(answer);
       if (cached) warn_once(`what the staff are answered at ${path} says that a cache between may keep it (cache-control: ${cached}): it would be given to whoever asks next`);
     }
@@ -245,11 +284,23 @@ export async function check({
   if (as_customer && customerCan) {
     const answer = await ask(customerCan, as_customer);
     answered("a customer is", customerCan, answer, "a customer sends", `what a customer sends is not taken at ${customerCan}`);
+  } else if (as_customer) {
+    // A session that has run out makes a stranger of a customer.
+    say("warn", "a customer was named and no route that a customer is answered at: nothing shows that what a customer sends is taken");
   }
 
-  // Two made-up names beside each route, of its shape.
-  const siblings = has.map((path) => [beside(path), beside(path)]);
-  const absent = siblings.flat();
+  // Beside each route, names of its shape that are not there: the ones
+  // that were given for its folder, and two made-up ones where none was.
+  const siblings = has.map((path) => {
+    const given = [...new Set(hasNot.filter((name) => folder(name) === folder(path)))];
+    return given.length > 0 ? given : [beside(path), beside(path)];
+  });
+  for (const [at, names] of siblings.entries()) {
+    if (names.length === 1) {
+      say("note", `one name that is not there was given beside ${has[at]}: with a second, what differs from one such name to another is left out of what is compared`);
+    }
+  }
+  const absent = [...new Set(siblings.flat())];
   // A path the site does not have, next to the part and not in it: a
   // site may answer for what is missing in one folder otherwise than in
   // another, and that would say nothing of the part.
@@ -312,6 +363,7 @@ export async function check({
     const own_doing = (got) => {
       const found = new Set();
       for (const pair of siblings) {
+        if (pair.length < 2) continue;
         const [one, other] = pair.map((path) => got.get(path).map(parts));
         for (const name of new Set([...one, ...other].flatMap((answer) => [...answer.keys()]))) {
           const values = (answers) => answers.map((answer) => answer.get(name) ?? "");
@@ -349,6 +401,11 @@ export async function check({
     for (const path of has) {
       const let_in = seen.get(path).find((answer) => answer.status >= 200 && answer.status < 300);
       if (let_in) say("fail", `${who} is answered ${let_in.status} at ${path}: it is served to whoever asks, or a copy of the staff's answer is`);
+      // Whatever its status, an answer that says what the route shows
+      // has given it to whoever is kept out.
+      if (seen.get(path).some((answer) => answer.shown)) {
+        say("fail", `to ${who} an answer at ${path} says what the route was said to show: whoever is kept out is answered with it`);
+      }
     }
     for (const answers of all) {
       const cached = answers.map(kept_by_a_cache).find(Boolean);
@@ -482,6 +539,8 @@ export async function check({
       const again = await ask(path, as_staff);
       if (again.status < 200 || again.status >= 300) {
         say("fail", `after ${who} asked, the staff are answered ${again.status} at ${path}: something between keeps an answer and gives it to whoever asks next`);
+      } else if (again.shown === false) {
+        say("fail", `after ${who} asked, the staff are answered at ${path} (${again.status}), and not with what it was said to show`);
       }
     }
   }

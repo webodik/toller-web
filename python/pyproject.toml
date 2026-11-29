@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "site-paths"
-version = "0.2.2"
+version = "0.2.3"
 description = "Stop a site from telling strangers which private routes exist: a wall for ASGI, WSGI and Django."
 readme = "README.md"
 license = "Apache-2.0"

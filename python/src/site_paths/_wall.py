@@ -30,7 +30,8 @@ class Part:
 
     ``under`` is the start of the part: the path itself and everything
     below it, however a request spells it. ``match`` is a pattern for
-    the paths that are kept, in its place, tried on the plain form.
+    the paths that are kept, in its place, tried on the plain form in
+    either case.
     """
 
     def __init__(self, under: str | None = None, match: str | re.Pattern[str] | None = None) -> None:
@@ -44,7 +45,13 @@ class Part:
             raise ValueError("the pattern of a wall names nothing: the whole of a site is under `/`")
         self._base = None if under is None else read(under).plain.rstrip("/")
         self._below = f"{self._base}/"
-        self._pattern = None if match is None else re.compile(match)
+        # A path is read in small letters, so a pattern is tried in
+        # either case: one with a capital would fit nothing as it is
+        # written, and its wall would keep nothing.
+        self._pattern = None
+        if match is not None:
+            text, flags = (match, 0) if isinstance(match, str) else (match.pattern, match.flags)
+            self._pattern = re.compile(text, flags | re.IGNORECASE)
 
     def _holds(self, path: str) -> bool:
         if self._pattern is not None:

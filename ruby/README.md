@@ -61,7 +61,7 @@ keeps everybody out, your staff among them, so give it what one of the
 staff sends:
 
 ```sh
-WALL_STAFF="cookie: _shop_session=..." npx -p site-paths@0.1.7 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+WALL_STAFF="cookie: _shop_session=..." npx -p site-paths@0.1.9 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
 The version is named so that what is given a session of your staff's
@@ -161,12 +161,68 @@ Your answers to the staff are yours to keep from caches, with
 `cache-control: private` or `no-store`. A cache in front of the site
 that keeps one gives it to whoever asks next, and never asks the wall.
 
+## A record that belongs to somebody
+
+A wall can stand before single records as it stands before a part: an
+order, an invoice, a file. It runs your application's own rule for who
+may read the record, before the record's route. A caller the rule
+turns away gets what your site answers for a record it does not have,
+so an order that is another's and a number no order has look the same.
+
+```ruby
+# config/initializers/wall.rb: single orders, and not the list at /orders
+Rails.application.config.middleware.use SitePaths::Wall,
+  match: %r{\A/orders/[^/]+\z},
+  allow: lambda { |env|
+    number = env["PATH_INFO"][%r{\A/orders/(\d{1,18})\z}, 1]
+    !number.nil? && may_read_order?(env.dig("rack.session", "user_id"), number)
+  }
+```
+
+`may_read_order?` is the rule your application has for an order, asked
+here in one place before every route of one. The wall decides nothing
+of its own: a rule that is wrong is wrong here too.
+
+- **The pattern is for single records.** `under: "/orders"` with this
+  rule would keep everybody from the list at `/orders` as well.
+- **The rule is asked of every spelling, and of what lies below a
+  record.** `/orders/17.json`, `/Orders/17` and `/orders/17/items` all
+  come to it, and Rails finds the order by the first. Have it say yes
+  only to a path it reads as your route will, as the pattern inside
+  `allow` does above: whatever else comes to it is then kept from
+  everybody, the order's owner too. A site that serves an order as
+  `/orders/17.json` says so in the rule, and so does one with routes
+  below a record, such as `/orders/17/items`. The pattern takes a
+  number of at most eighteen digits: a longer one is one that a store refuses with an
+  error, at every request.
+- **Have the rule say no where there is no record, and where nobody
+  is signed in.** A rule that compares the owner of an order that is
+  not there with a caller who is not signed in compares nothing with
+  nothing, and says yes. The check finds it where the two answers
+  differ: a stranger is then answered by your route at a number no
+  order has, and by the wall at an order.
+- **It asks your store at every request for a record,** let in or not.
+  Ask for the record and its owner in one question, so that an order
+  that is another's and a number no order has go the same way through
+  the store. The check measures whether the time tells.
+- **Whoever is signed out is answered as for a record that is not
+  there,** and is not sent to sign in: an answer that says "sign in"
+  at an order's address says that the order is there.
+- **A number in a request's body is not in its path.** The wall reads
+  paths. Run the same rule where the body is read.
+- **A list is your code's.** What `/orders` shows to whom is not the
+  wall's to decide.
+
+The check holds a record against a number that no record has, which
+you name, and is told what the record says:
+[the check, for a record](https://github.com/webodik/toller-web/tree/main/js#the-check).
+
 ## Options
 
 | Option | |
 | --- | --- |
 | `under` | The start of the part, as a visitor asks for it: the path itself and everything below it, however a request spells it. `/` is the whole site |
-| `match` | A pattern for the paths that are kept, in place of `under`: `%r{\A/(en\|de)/admin(/\|\z)}` for a part under each language. It is given a second for a path unless it has a time limit of its own (`Regexp.new(source, timeout: 2)`): a path it runs out of time on is kept |
+| `match` | A pattern for the paths that are kept, in place of `under`: `%r{\A/(en\|de)/admin(/\|\z)}` for a part under each language. It is tried in either case, as a path is read. It is given a second for a path unless it has a time limit of its own (`Regexp.new(source, timeout: 2)`): a path it runs out of time on is kept |
 | `allow` | Your decision, called with the request's environment. Only `true` itself lets a caller in: anything else keeps the caller out, and so does whatever goes wrong in it, a mistake too. What went wrong is written to `rack.errors`, where your server writes what goes wrong. It is not cut short, so give what it asks a time limit of its own |
 | `missing` | A Rack application that answers a caller who is kept out, in place of the plain `404`. It is called with the request's environment as it came, and is not your site: nothing that is kept out is passed on to it. Where it fails or answers with no response Rack takes, the plain `404` is answered, and what went wrong is written as for `allow` |
 
@@ -231,6 +287,13 @@ of one. It was not put behind nginx or a CDN here, and not before an
 application that is an API only.
 
 ## Changes
+
+**0.1.2.** A wall's pattern is tried in either case. A path is read in
+small letters, so a pattern with a capital letter in it fitted nothing,
+and its wall kept nothing: if a pattern of yours has one, update. A
+wall that names its part with `under` was never so. The README says
+how a wall stands before single records, such as an order by its
+number, with your application's own rule for who may read one.
 
 **0.1.1.** The wall takes less of a request: 2.6 µs where it took
 4.0 µs for a path outside its part, and 0.2 ms where it took 1.8 ms for

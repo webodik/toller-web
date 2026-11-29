@@ -166,7 +166,7 @@ MIDDLEWARE = [
 | Option | |
 | --- | --- |
 | `under` | The start of the part, as a visitor asks for it: the path itself and everything below it. `/` is the whole site |
-| `match` | In place of `under`: a pattern for the paths to keep, such as `r"\.js\.map$"`. It is not cut short: a pattern that can take long on a long path is yours to avoid |
+| `match` | In place of `under`: a pattern for the paths to keep, such as `r"\.js\.map$"`. It is tried in either case, as a path is read. It is not cut short: a pattern that can take long on a long path is yours to avoid |
 | `allow` | Your decision. Only `True` lets a caller in: anything else, or an error, keeps the caller out. So does a decision that is awaited and does not come in three seconds. What went wrong is written to the logger `site_paths`, so that a mistake there does not keep your staff out unseen |
 | `missing` | What answers a caller who is kept out, in place of the plain `404`: your site's page for a path it does not have. For ASGI and WSGI an application, which a response of Starlette's or Werkzeug's is. It is given the request as it came, and is not your site: nothing that is kept out is passed on to it. Where it fails or sends nothing, the plain `404` is answered, and what went wrong is written as for `allow`. For Django: a function that returns the answer; left out, Django's own page for a missing path |
 
@@ -207,6 +207,67 @@ about later.
 - **It is no replacement for authorization.** It keeps the list of
   routes from strangers. What a signed-in caller may do is still your
   code's to decide.
+
+### A record that belongs to somebody
+
+A wall can stand before single records as it stands before a part: an
+order, an invoice, a file. It runs your application's own rule for who
+may read the record, before the record's route. A caller the rule
+turns away gets what your site answers for a record it does not have,
+so an order that is another's and a number no order has look the same.
+
+```python
+# Django: single orders, and not the list at /orders
+import re
+
+from site_paths.django import wall
+
+def may_read(request):
+    number = re.fullmatch(r"/orders/(\d{1,18})", request.path)
+    return bool(number) and may_read_order(request.user, number[1])
+
+single_orders = wall(match=r"^/orders/[^/]+$", allow=may_read)
+```
+
+`may_read_order` is the rule your application has for an order, asked
+here in one place before every route of one. The wall decides nothing
+of its own: a rule that is wrong is wrong here too. On FastAPI and
+Starlette the rule is given the connection's scope and reads the path
+from `scope["path"]`; on Flask it is given the request's environment
+and reads `environ["PATH_INFO"]`.
+
+- **The pattern is for single records.** `under="/orders"` with this
+  rule would keep everybody from the list at `/orders` as well.
+- **The rule is asked of every spelling, and of what lies below a
+  record.** `/Orders/17`, `/orders//17` and `/orders/17/items` all
+  come to it. Have it say yes only to a path it reads as your route
+  will, as `re.fullmatch` does above: whatever else comes to it is
+  then kept from everybody, the order's owner too. A site with routes below a record, such as
+  `/orders/17/items`, has the rule read those as well.
+  The pattern takes a number of at most eighteen digits:
+  a longer one is one that a store refuses with an
+  error, at every request.
+- **Have the rule say no where there is no record, and where nobody
+  is signed in.** A rule that compares the owner of an order that is
+  not there with a caller who is not signed in compares nothing with
+  nothing, and says yes. The check finds it where the two answers
+  differ: a stranger is then answered by your route at a number no
+  order has, and by the wall at an order.
+- **It asks your store at every request for a record,** let in or not.
+  Ask for the record and its owner in one question, so that an order
+  that is another's and a number no order has go the same way through
+  the store. The check measures whether the time tells.
+- **Whoever is signed out is answered as for a record that is not
+  there,** and is not sent to sign in: an answer that says "sign in"
+  at an order's address says that the order is there.
+- **A number in a request's body is not in its path.** The wall reads
+  paths. Run the same rule where the body is read.
+- **A list is your code's.** What `/orders` shows to whom is not the
+  wall's to decide.
+
+The check holds a record against a number that no record has, which
+you name, and is told what the record says:
+[the check, for a record](https://github.com/webodik/toller-web/tree/main/js#the-check).
 
 ## What it costs
 
@@ -251,6 +312,13 @@ publishes. No cache or CDN was put in front. It reads a path by the same two
 lists that the JavaScript package beside it is held to.
 
 ## Changes
+
+**0.2.3.** A wall's pattern is tried in either case. A path is read in
+small letters, so a pattern with a capital letter in it fitted nothing,
+and its wall kept nothing: if a pattern of yours has one, update. A
+wall that names its part with `under` was never so. The README says
+how a wall stands before single records, such as an order by its
+number, with your application's own rule for who may read one.
 
 **0.2.2.** A wall takes less of a request: 1.3 µs where it took 2.5 µs
 for a path outside its part, and 0.2 ms where it took 0.5 ms for an

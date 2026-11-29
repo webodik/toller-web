@@ -57,6 +57,20 @@ A wall given in `walls` is the same wall as in the README. The part it
 keeps has to be one of the site's paths at Toller, as the path itself
 and as the start of the paths below it, for the owner to be told.
 
+A wall before single records keeps less than the start they lie under:
+the list at `/orders/` is under that start too, and so is a page of it
+with its query. Such a wall says where it is told, and that path of
+your site at Toller is then the wall's alone. What is asked under it
+and the wall does not keep is your site's, and nothing of it leaves:
+
+```js
+walls: [{ match: /^\/orders\/[^/]+$/, allow, missing, told: "/orders/" }],
+```
+
+Without `told`, a path of your site at Toller is one that nothing
+legitimate asks for, and whatever is asked under it is passed on, with
+its query.
+
 ## What leaves your server
 
 - **For a caller a wall kept out:** that somebody asked in the part,

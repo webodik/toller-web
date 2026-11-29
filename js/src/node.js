@@ -48,6 +48,7 @@ function of_the_server(one) {
   return {
     under: one.under,
     match: one.match,
+    told: one.told,
     patience: one.patience,
     failed,
     allow: (_asked, told) => one.allow(told.node.request, told.node.response),

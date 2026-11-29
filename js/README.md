@@ -148,7 +148,7 @@ it keeps out, and with `null` for a request that is the site's.
 | Option | |
 | --- | --- |
 | `under` | The start of the part: the path itself and everything below it. `/` is the whole site |
-| `match` | In place of `under`: a pattern for the paths to keep, such as `/\.js\.map$/`. It is not cut short: a pattern that can take long on a long path is yours to avoid |
+| `match` | In place of `under`: a pattern for the paths to keep, such as `/\.js\.map$/`. It is tried in either case, as a path is read. It is not cut short: a pattern that can take long on a long path is yours to avoid |
 | `allow` | Your decision. Only `true` lets a caller in: anything else, an error, or no answer in three seconds keeps the caller out |
 | `missing` | What your site answers for a path it does not have. Left out, and where it fails or (with `wall`) returns what is no `Response`, a bare `404` is answered |
 | `failed` | Told of what went wrong in `allow` or `missing`, so that a mistake there does not keep your staff out unseen. Left out, it is written with `console.error` |
@@ -196,6 +196,61 @@ request and response. Elsewhere (`wall`), `allow` is given the
   routes from strangers. What a signed-in caller may do is still your
   code's to decide.
 
+### A record that belongs to somebody
+
+A wall can stand before single records as it stands before a part: an
+order, an invoice, a file. It runs your application's own rule for who
+may read the record, before the record's handler. A caller the rule
+turns away gets what your site answers for a record it does not have,
+so an order that is another's and a number no order has look the same.
+
+```js
+// Express: single orders, and not the list at /orders
+app.use(
+  walled({
+    match: /^\/orders\/[^/]+$/,
+    allow: (request) => {
+      const number = request.path.match(/^\/orders\/(\d{1,18})$/)?.[1];
+      return number !== undefined && mayReadOrder(request.user, number);
+    },
+    missing: (request, response) => finalhandler(request, response)(),
+  }),
+);
+```
+
+`mayReadOrder` is the rule your application has for an order, asked
+here in one place before every route of one. The wall decides nothing
+of its own: a rule that is wrong is wrong here too.
+
+- **The pattern is for single records.** `under: "/orders"` with this
+  rule would keep everybody from the list at `/orders` as well.
+- **The rule is asked of every spelling, and of what lies below a
+  record.** `/Orders/17`, `/orders//17` and `/orders/17/items` all
+  come to it. Have it say yes only to a path it reads as your handler
+  will, as the pattern inside `allow` does above: whatever else comes
+  to it is then kept from everybody, the order's owner too. A site
+  with routes below a record, such as `/orders/17/items`, has the rule
+  read those as well. The pattern takes a number of at most eighteen
+  digits: a longer one is one that a store refuses with an error, at
+  every request.
+- **Have the rule say no where there is no record, and where nobody
+  is signed in.** A rule that compares the owner of an order that is
+  not there with a caller who is not signed in compares nothing with
+  nothing, and says yes. The check finds it where the two answers
+  differ: a stranger is then answered by your route at a number no
+  order has, and by the wall at an order.
+- **It asks your store at every request for a record,** let in or not.
+  Ask for the record and its owner in one question, so that an order
+  that is another's and a number no order has go the same way through
+  the store. The check measures whether the time tells.
+- **Whoever is signed out is answered as for a record that is not
+  there,** and is not sent to sign in: an answer that says "sign in"
+  at an order's address says that the order is there.
+- **A number in a request's body is not in its path.** The wall reads
+  paths. Run the same rule where the body is read.
+- **A list is your code's.** What `/orders` shows to whom is not the
+  wall's to decide.
+
 ## The check
 
 ```sh
@@ -205,7 +260,7 @@ WALL_STAFF="cookie: session=…" WALL_CUSTOMER="cookie: session=…" \
 ```
 
 That is the check as your project has it installed. Where the site is
-no JavaScript project, `npx -p site-paths@0.1.8 site-paths-check` runs
+no JavaScript project, `npx -p site-paths@0.1.9 site-paths-check` runs
 it: name the version, so that what is given a session is a version you
 chose and not whichever is the newest that day. Without `-p
 site-paths` npm is asked for a package named as the command is, which
@@ -213,8 +268,9 @@ is [one of ours](../site-paths-check) that says where the check is and
 checks nothing.
 
 It asks for each route you name with `--has` and for two made-up names
-of the same shape beside it, twenty times each and in no order, and
-follows no redirect. It asks as a stranger, and as a customer and as
+of the same shape beside it, or for the names you give with
+`--has-not`, twenty times each and in no order, and follows no
+redirect. It asks as a stranger, and as a customer and as
 staff when it is given what each sends. The site it asks can be written
 in any language.
 
@@ -223,6 +279,8 @@ in any language.
 | `--url` | The deployment |
 | `--under` | The start of the private part |
 | `--has` | A route in it that exists. Repeat it for more |
+| `--has-not` | A name in it that is not there, to hold the routes of its folder against in place of made-up names: beside a record's number, a number no record has. Repeat it for more. With two, what differs from one such name to another is left out of what is compared |
+| `--shows` | Something the route named before it says when its answer is the one that was meant, and that no other answer says. Whoever is let in and answered without it, at first or after others have asked, was answered with something else, and whoever is kept out and answered with it was given it. It needs `WALL_STAFF`. Never written out |
 | `--customer-can` | A route an ordinary signed-in customer is answered at |
 | `--rounds` | How often each path is asked for. 20 unless said |
 | `--timing fail\|warn\|off` | What a difference in time counts as. `warn` where the way to the deployment is uneven |
@@ -243,11 +301,39 @@ names beside it:
   framework says the answer took (`X-Runtime`), when it lies higher or
   lower at a route than at the names beside it, more than chance gives,
   and does so again when they are asked anew;
-- the staff being kept out, or a route being served to whoever asks;
+- the staff being kept out, or answered with something else than a
+  route was said to show, or a route being served to whoever asks, or
+  whoever is kept out being answered with what the route shows;
 - a caller you named being sent to sign in: what it sends has run out,
   and nothing was checked as that caller;
 - the staff no longer being answered once somebody else has asked,
   which is a cache in between keeping the other's answer.
+
+**For a record,** say what the check cannot make up: a number of the
+same shape that no record has, and something the record says. Give the
+record's owner as the caller who is let in, and another customer as
+the customer.
+
+```sh
+WALL_STAFF="cookie: session=…" WALL_CUSTOMER="cookie: session=…" \
+  node_modules/.bin/site-paths-check --url https://staging.shop.example \
+    --under /orders --has /orders/17 --shows A-1042 --has-not /orders/990001 --has-not /orders/990002 \
+    --customer-can /account
+```
+
+A made-up name beside a number is no number and may never come to the
+record's handler. Held against one, a site can pass that answers a
+number which is taken otherwise than one which is free, and a site can
+fail that tells nothing of its records. Run it a second time the other
+way round, with the other customer's own record, so that each is shown
+their own and kept from the other's.
+
+What the record says is to be something no other answer of your site
+says, as its reference is: it is looked for in every answer to the
+owner, at first and after the others have asked, and an answer to
+anybody else that has it fails. `--customer-can` names a page the
+other customer is answered at: a customer whose session has run out is
+a stranger, and without it nothing shows that they are not.
 
 It **warns**, without failing, when a caller can tell that something is
 kept there at all, when an answer says a cache may keep it, and when
@@ -281,7 +367,9 @@ Toller is not open to everybody yet: to ask for an account,
 For a caller a wall kept out, what leaves your server is that somebody
 asked in the part, from which address and with which browser name: not
 the path and not its query. For a caller your site lets in, nothing
-leaves. Nothing in this package's code, and nothing it sends or
+leaves. A wall before single records says where it is told
+(`told: "/orders/"`), so that nothing of what else is asked under that
+start leaves either. Nothing in this package's code, and nothing it sends or
 answers, names the service.
 [The hand-off: how to put it in, what it sends and how it behaves](https://github.com/webodik/toller-web/blob/main/docs/hand-off.md).
 
@@ -318,11 +406,37 @@ machine in the same run, and a version that is slower is not released
 
 Node.js 20, 22, 24 and 26, on every change. The wall with Express 5,
 Hono 4 and Next.js 16, each with the check: without the wall the check
-fails, with it the check passes. The wall and the hand-off are written
+fails, with it the check passes. A wall before single records is in
+the package's tests on Node's own server, and was tried by hand on
+Express 5, Hono 4 and Next.js 16, with the check both ways round. The
+wall and the hand-off are written
 against the platform's own `Request` and `Response`, and have not yet
 been run on a runtime other than Node.js.
 
 ## Changes
+
+**0.1.9.** The check holds a record against a name you give as not
+there (`--has-not`), where it held every route against made-up names of
+letters: beside an order's number those never come to the order's
+handler, so a site passed that answers a number which is taken
+otherwise than one which is free. It is told what a route says
+(`--shows`), and fails where whoever is let in is answered without it,
+at first or after others have asked, and where whoever is kept out is
+answered with it: it took any answer for the one that was meant. It
+says when a customer was named and nothing shows that the site takes
+what they send. What follows a word of the command is its value as it
+is written, and a count of rounds that is no whole number above nought
+is refused, where it ended in an error of the program's.
+
+A wall in a hand-off can say where the owner is told of it (`told`).
+What else is asked under that path is then the site's and nothing of it
+leaves, where a start of the list that is wider than the wall passed it
+on with its query.
+
+A wall's pattern is tried in either case. A path is read in small
+letters, so a pattern with a capital letter in it fitted nothing, and
+its wall kept nothing: if a pattern of yours has one, update. A wall
+that names its part with `under` was never so.
 
 **0.1.8.** The instructions are mended, and nothing in the package's
 code is changed. The README said `import` or `require` on Node.js 20 or

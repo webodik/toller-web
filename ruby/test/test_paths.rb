@@ -64,6 +64,18 @@ class TestPaths < Minitest::Test
     ["/admins.json", "/admin-help.json", "/admin.tar.gz", "/admin.", "/administrator"].each { |path| refute staff.covers?([path]), path }
   end
 
+  def test_a_pattern_with_a_capital_letter_keeps_what_it_names
+    # A path is read in small letters, so a pattern is tried in either
+    # case: one with a capital would fit nothing as it is written, and
+    # its wall would keep nothing.
+    [[%r{\A/Orders/[^/]+\z}, "/Orders/17"], [%r{\A/Orders/[^/]+\z}, "/orders/17"], ['\A/invoices/INV-[A-Z]{2}\d+\z', "/invoices/INV-AB12"],
+     [Regexp.new('\A/Orders/[^/]+\z', timeout: 0.5), "/Orders/17"]].each do |pattern, path|
+      part = SitePaths::Part.new(match: pattern)
+      assert part.covers?([path]), "#{pattern.inspect} at #{path}"
+      refute part.covers?(["/about"])
+    end
+  end
+
   def test_a_part_is_under_a_path_or_fits_a_pattern
     # No part, two, a start or a pattern that names nothing, and a
     # pattern that is none: a setting that was not made keeps no site

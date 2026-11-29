@@ -6,6 +6,10 @@ export interface CheckSettings {
   under: string;
   /** Routes of that part that the deployment has. */
   has: string[];
+  /** Names of that part that the deployment does not have, to hold the routes of their folder against in place of made-up names. */
+  hasNot?: string[];
+  /** For a route in `has`, something its answer says when it is the one that was meant. Never written out. */
+  shows?: Record<string, string>;
   /** What a caller who is let in sends, as one header line. */
   staff?: string;
   /** What an ordinary signed-in caller sends, as one header line. */

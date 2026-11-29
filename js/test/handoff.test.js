@@ -273,6 +273,62 @@ test("a request of an owner's check is passed on as any other is, and nothing it
   assert.equal(there.came.at(-1).url, "/api/v1/admin/?check=a-word");
 });
 
+test("a pattern with a capital letter keeps what it names: it is tried in either case, as a path is read", async () => {
+  // A path is read in small letters, so a pattern that is tried as it
+  // is written fits nothing where it has a capital, and keeps nothing.
+  for (const [match, path] of [
+    [/^\/Orders\/[^/]+$/, "/Orders/17"],
+    [/^\/Orders\/[^/]+$/, "/orders/17"],
+    [/^\/invoices\/INV-[A-Z]{2}\d+$/, "/invoices/INV-AB12"],
+  ]) {
+    const keep = wall({ match, allow: () => false });
+    assert.equal((await keep(get(path)))?.status, 404, `${match} at ${path}`);
+    assert.equal(await keep(get("/about")), null);
+  }
+});
+
+test("a path of the list that a wall is told at is the wall's alone: what else is asked under it is the site's, and nothing of it leaves", async (t) => {
+  // The site's list has the start that single orders lie under, so
+  // that the owner is told of a caller the wall keeps out. The list of
+  // one's own orders lies under it as well, where a site writes it with
+  // a slash.
+  const there = await elsewhere([{ path: "/orders/", match: "prefix", answers: false }]);
+  t.after(there.close);
+  const owners = { 17: "session=of-alice" };
+  const may_read = (request) => {
+    const owner = owners[new URL(request.url).pathname.match(/^\/orders\/(\d+)$/)?.[1]];
+    return owner !== undefined && owner === request.headers.get("cookie");
+  };
+  const sent = [];
+  const told = { address: "203.0.113.7", waitUntil: (going) => sent.push(going) };
+  const handle = handoff({ host: there.host, key: KEY, walls: [{ match: /^\/orders\/[^/]+$/, allow: may_read, told: "/orders/" }] });
+  await handle(get("/"), told);
+  // The list, a page of it, and other things under the start that are
+  // no single order: each is the site's, and nothing is passed on.
+  for (const path of ["/orders/", "/orders/?page=2&filter=open", "/orders/./"]) {
+    assert.equal(await handle(get(path, { cookie: "session=of-alice" }), told), null, path);
+  }
+  await Promise.all(sent);
+  assert.deepEqual(there.came.map((one) => one.url), []);
+  // A caller the wall keeps out is told of at the start, with nothing
+  // of what was asked. The owner is let in, and nothing leaves.
+  const kept_out = await handle(get("/orders/17?token=a-private-word", { cookie: "session=of-bob" }), told);
+  assert.equal(kept_out.status, 404);
+  assert.equal(await handle(get("/orders/17", { cookie: "session=of-alice" }), told), null);
+  await Promise.all(sent);
+  assert.deepEqual(there.came.map((one) => one.url), ["/orders/"]);
+
+  // A wall that does not say where it is told leaves the start a path
+  // of the list like any other: what is asked under it is passed on.
+  const unsaid = handoff({ host: there.host, key: KEY, walls: [{ match: /^\/orders\/[^/]+$/, allow: may_read }] });
+  await unsaid(get("/"), told);
+  await unsaid(get("/orders/?page=2", { cookie: "session=of-alice" }), told);
+  await Promise.all(sent);
+  assert.equal(there.came.at(-1).url, "/orders/?page=2");
+  // Where it is told names a path, and one that is in the part's reach.
+  assert.throws(() => handoff({ host: there.host, key: KEY, walls: [{ match: /^\/orders\/[^/]+$/, allow: may_read, told: "" }] }), TypeError);
+});
+
 test("behind a wall a route that is there and one that is not are answered alike to whoever is not let in", async (t) => {
   const there = await elsewhere(QUIET);
   t.after(there.close);

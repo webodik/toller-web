@@ -1,6 +1,6 @@
 [package]
 name = "site-paths"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.90"
 description = "Stop your site from telling strangers which private routes exist: a wall for axum and actix-web"

@@ -10,7 +10,8 @@ module SitePaths
     # `under` is the start of the part: the path itself and everything
     # below it, however a request spells it; `/` is the whole of a site.
     # `match` is a pattern for the paths that are kept, in its place,
-    # tried on every place a path stands at, in its plain form.
+    # tried on every place a path stands at, in its plain form and in
+    # either case.
     def initialize(under: nil, match: nil)
       raise ArgumentError, "a wall keeps what is under a path, or what fits a pattern" if under.nil? == match.nil?
       # A setting that was read from nowhere is an empty one, and would
@@ -43,11 +44,14 @@ module SitePaths
       # An empty pattern fits every path, and is what a setting that was
       # read from nowhere gives.
       raise ArgumentError, "the pattern of a wall names nothing: the whole of a site is `under: \"/\"`" if source.strip.empty?
-      # A pattern with a time of its own, or of every pattern's, is
-      # taken as it is: a copy of one has no such limit.
-      return match if match.is_a?(Regexp) && (match.timeout || Regexp.timeout)
-
-      Regexp.new(source, match.is_a?(Regexp) ? match.options : 0, timeout: PATIENCE)
+      # A path is read in small letters, so a pattern is tried in
+      # either case: one with a capital would fit nothing as it is
+      # written, and its wall would keep nothing.
+      options = (match.is_a?(Regexp) ? match.options : 0) | Regexp::IGNORECASE
+      # A pattern's own time stands, and so does every pattern's where
+      # the site has set one: a pattern with neither is given a second.
+      own = match.timeout if match.is_a?(Regexp)
+      Regexp.new(source, options, timeout: own || (Regexp.timeout ? nil : PATIENCE))
     end
 
     def holds?(place)

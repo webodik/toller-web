@@ -35,10 +35,26 @@ export const kept = walled({
   allow: (request: Signed) => request.user?.staff === true,
   missing: (_request: Signed, response: Answering) => response.end("no such page"),
 });
-export const handing = handed({ host: "https://paths.invalid", key: "k", behind: "x-forwarded-for", walls: [{ under: "/admin", allow: (request: Signed) => request.user?.staff }] });
+export const handing = handed({
+  host: "https://paths.invalid",
+  key: "k",
+  behind: "x-forwarded-for",
+  walls: [
+    { under: "/admin", allow: (request: Signed) => request.user?.staff },
+    { match: /^\/orders\/[^/]+$/, allow: (request: Signed) => request.user?.staff, told: "/orders/" },
+  ],
+});
 
 export async function checked(): Promise<boolean> {
-  const found = await check({ url: "https://preview.invalid", under: "/admin", has: ["/admin/users"], timing: "warn", ignore: ["x-request-id"] });
+  const found = await check({
+    url: "https://preview.invalid",
+    under: "/admin",
+    has: ["/admin/users"],
+    hasNot: ["/admin/no-such"],
+    shows: { "/admin/users": "rows" },
+    timing: "warn",
+    ignore: ["x-request-id"],
+  });
   // @ts-expect-error a line is one of four levels
   const wrong = found.lines[0]?.level === "error";
   return found.ok && !wrong;

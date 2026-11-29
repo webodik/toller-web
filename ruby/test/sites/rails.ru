@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 # A small site on Rails: a page, an account, a sign-in to Rails' own
-# session, and routes for the staff, one of them with a parameter.
-# `WALL=on` stands the wall before them.
+# session, routes for the staff, one of them with a parameter, and each
+# customer's order. `WALL=on` stands a wall before the staff's routes
+# and one before single orders.
 
 require "action_controller/railtie"
 require "securerandom"
@@ -31,6 +32,11 @@ class Shop < Rails::Application
       under: "/admin",
       allow: ->(env) { env.dig("rack.session", "who") == "staff" },
       missing: ->(env) { nothing_here.call(env.merge("PATH_INFO" => "/404")) }
+    # Single orders, by the site's rule for whose an order is.
+    app.config.middleware.use SitePaths::Wall,
+      match: Who::SINGLE_ORDERS,
+      allow: ->(env) { Who.may_read?(env.dig("rack.session", "who"), env["PATH_INFO"]) },
+      missing: ->(env) { nothing_here.call(env.merge("PATH_INFO" => "/404")) }
   end
 end
 
@@ -50,6 +56,15 @@ class PagesController < ActionController::Base
     status = Who.status_for(session[:who])
     render plain: (status == 200 ? "rows" : "no"), status: status
   end
+
+  def orders = session[:who] ? render(plain: "your orders") : render(plain: "sign in", status: :unauthorized)
+
+  def order
+    status, said = Who.order_for(session[:who], params[:number])
+    raise ActionController::RoutingError, "no order has the number" unless status
+
+    render plain: said, status: status
+  end
 end
 
 Shop.initialize!
@@ -63,6 +78,10 @@ Shop.routes.draw do
   get "/admin/users", to: "pages#staff"
   get "/admin/export.csv", to: "pages#staff", format: false
   get "/admin/:tenant/users", to: "pages#staff"
+  get "/orders", to: "pages#orders"
+  # Rails takes the name of a format after this route too:
+  # /orders/17.json is the order numbered 17.
+  get "/orders/:number", to: "pages#order"
 end
 
 run Shop

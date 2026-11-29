@@ -200,7 +200,8 @@ const LATE = Symbol("late");
 //   under     the start of the part that is kept: the path itself and
 //             everything below it, however a request spells it
 //   match     or a pattern for the paths that are kept, tried on the
-//             path in its plain form, from its start each time
+//             path in its plain form, from its start each time and in
+//             either case
 //   allow     the site's own decision: given the request, it answers
 //             true for a caller who is let in. Anything else, an error
 //             and an answer that does not come in `patience`
@@ -215,7 +216,17 @@ const LATE = Symbol("late");
 //   failed    told of what went wrong in `allow` or `missing`, for the
 //             owner's log. Left out, it is written where the platform
 //             writes what goes wrong
-function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000, failed = written }) {
+//   told      for a hand-off: the path of the site's list at which the
+//             owner is told of a caller this wall keeps out, where the
+//             list has it. That path is then the wall's alone: what is
+//             asked under it and no wall keeps is the site's, and
+//             nothing of it is passed on. It is for a wall whose
+//             pattern keeps less than a start of the list covers, as
+//             single records and not their list. Left out, the owner is
+//             told at whichever path of the list the request is under,
+//             and what else is asked under that path is passed on as at
+//             any path of the list
+function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000, failed = written, told }) {
   if (typeof allow !== "function") throw new TypeError("a wall needs the site's own decision of who is let in");
   if ((under === undefined) === (match === undefined)) {
     throw new TypeError("a wall keeps what is under a path, or what fits a pattern");
@@ -229,6 +240,9 @@ function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000
   if (match !== undefined && ["", "(?:)"].includes(match.source.trim())) {
     throw new TypeError("the pattern of a wall names nothing: the whole of a site is under `/`");
   }
+  if (told !== undefined && (typeof told !== "string" || !told.trim().startsWith("/"))) {
+    throw new TypeError("where the owner is told of a wall is a path of the site's list");
+  }
   // Whatever goes wrong in telling of it changes nothing.
   const tell = (error) => {
     try {
@@ -237,10 +251,16 @@ function walled({ under, match, allow, missing = NOTHING_THERE, patience = 3_000
   };
   const base = under === undefined ? null : plain(under).replace(/\/$/, "");
   // A pattern marked to go on from where it last stopped would fit only
-  // some of the times it is tried: it is tried without those marks.
-  const pattern = match && new RegExp(match.source, match.flags.replace(/[gy]/g, ""));
+  // some of the times it is tried: it is tried without those marks. And
+  // it is tried in either case: a path is read in small letters, so a
+  // pattern with a capital would fit nothing as it is written, and its
+  // wall would keep nothing.
+  const pattern = match && new RegExp(match.source, `${match.flags.replace(/[gyi]/g, "")}i`);
   const in_part = (path) => (base === null ? pattern.test(path) : path === base || path.startsWith(base + "/"));
   return {
+    // The path of the site's list that is this wall's alone, where it
+    // has one.
+    told: told === undefined ? null : plain(told.trim()),
     // Whether a request is in the part: its path stands there at some
     // point, in some reading of it, or is deeper than a path is read.
     covers: (read_of) => read_of.some((one) => one.deep || one.stood.some(in_part)),
@@ -515,17 +535,19 @@ export function handoff({ host, key, visitor, fetch = globalThis.fetch, every = 
     const address = told.address ?? (visitor ? named(request, visitor) : null);
     if (wall) {
       // The caller is kept out, and is answered here. The owner is told
-      // of it where the list has the path: at once, or when the first
-      // list has come, which the caller does not wait for. Whatever
-      // goes wrong in telling, the caller is answered as one who is
-      // kept out: an answer of another kind would say that the part is
-      // one the owner is told of.
+      // of it where the list has the path, or the path the wall says it
+      // is told at: at once, or when the first list has come, which the
+      // caller does not wait for. Whatever goes wrong in telling, the
+      // caller is answered as one who is kept out: an answer of another
+      // kind would say that the part is one the owner is told of.
+      const told_at = () => (list === null || Date.now() < resting ? null : listed(list, wall.told ?? path));
       try {
-        if (address && found !== null) tell_of_the_part(request, found, address, told);
+        const at = told_at();
+        if (address && at !== null) tell_of_the_part(request, at, address, told);
         else if (address && list === null) {
           const once_listed = refresh()
             .then(() => {
-              const then = list !== null && Date.now() >= resting ? listed(list, path) : null;
+              const then = told_at();
               if (then !== null) tell_of_the_part(request, then, address, told);
             })
             .catch((error) => failed(error));
@@ -537,6 +559,11 @@ export function handoff({ host, key, visitor, fetch = globalThis.fetch, every = 
       return wall.refuse(request, told);
     }
     if (found === null || !address) return null;
+    // A path of the list that a wall is told at is that wall's alone.
+    // What is asked under it and no wall keeps is the site's, as a
+    // list beside single records is, and nothing of it leaves: a path
+    // or a query of the site's own may hold what is private.
+    if (kept.some((one) => one.told !== null && listed(list, one.told) === found)) return null;
     if (found.kind === "quiet") {
       // Nothing is answered there but by the site: it is not waited for.
       tell(request, url, address, told);

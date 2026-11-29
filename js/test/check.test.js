@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, get } from "node:http";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { check } from "../src/check.js";
@@ -386,13 +386,221 @@ test("a cache between that gives one caller's answer to the next fails, whoever 
   ]);
 });
 
+const OWNER = "cookie: session=of-alice";
+const OTHER = "cookie: session=of-bob";
+const NO_ORDER_HAS = ["/orders/990", "/orders/991"];
 
-// The command, run as a developer runs it: how it ended and what it wrote.
-const COMMAND = fileURLToPath(new URL("../bin/check.js", import.meta.url));
-const run = (...words) =>
-  new Promise((ended) => {
-    execFile(process.execPath, [COMMAND, ...words], (error, stdout, stderr) => ended({ code: error ? error.code : 0, stdout, stderr }));
+// A small shop: two customers with an order each, and a page for an
+// order by its number. `order` answers for a number: it is given who
+// asks and the order, which is undefined where no order has the number.
+// A name that is no number is none of the order page's, and gets the
+// site's page for a path it does not have. `before` stands before the
+// routes, as a wall does.
+const ORDERS = { 17: { owner: "session=of-alice", reference: "A-1042" }, 18: { owner: "session=of-bob", reference: "B-2001" } };
+async function shop(order, before) {
+  const orders = ORDERS;
+  return site({
+    before,
+    answer: (request, response) => {
+      const number = request.url.split("?")[0].match(/^\/orders\/(\d+)$/)?.[1];
+      if (number === undefined) return false;
+      order(request.headers.cookie, orders[number], response, orders);
+      return true;
+    },
   });
+}
+
+function no_order(response) {
+  response.statusCode = 404;
+  response.setHeader("cache-control", "private, no-store");
+  response.end("no such order");
+}
+
+test("an order that is answered otherwise than a number no order has fails, which a made-up name beside it does not show", async (t) => {
+  // Whoever does not own an order gets the site's page for a missing
+  // path, as a made-up name does. A number that no order has gets the
+  // order page's own answer, and so says which numbers are taken.
+  const here = await shop((who, order, response) => {
+    if (!order) return no_order(response);
+    if (order.owner !== who) return no_page(null, response);
+    response.end(`order ${order.reference}`);
+  });
+  t.after(here.close);
+  const asked = { url: here.url, under: "/orders", has: ["/orders/17"], staff: OWNER, customer: OTHER, rounds: 6, timing: "off" };
+  assert.equal((await check(asked)).ok, true);
+  const found = await check({ ...asked, hasNot: NO_ORDER_HAS });
+  assert.equal(found.ok, false);
+  const failed = said(found, "fail").join("\n");
+  assert.ok(failed.includes("to a stranger the answers tell that /orders/17 is there"), failed);
+  assert.ok(failed.includes("to a customer the answers tell that /orders/17 is there"), failed);
+});
+
+test("a deployment that answers for another's order as for a number no order has passes, and its owner is shown the order", async (t) => {
+  // The order's page says the same of an order that is another's and of
+  // a number no order has. A name that is no number never comes to it.
+  const here = await shop((who, order, response) => {
+    if (!order || order.owner !== who) return no_order(response);
+    response.end(`order ${order.reference}`);
+  });
+  t.after(here.close);
+  const asked = { url: here.url, under: "/orders", has: ["/orders/17"], staff: OWNER, customer: OTHER, rounds: 6, timing: "off" };
+  // Held against made-up names it fails, for what says only that an
+  // order's page is there.
+  assert.equal((await check(asked)).ok, false);
+  const found = await check({ ...asked, hasNot: NO_ORDER_HAS, shows: { "/orders/17": "A-1042" } });
+  assert.equal(found.ok, true, JSON.stringify(found.lines, null, 1));
+  assert.ok(said(found, "pass").includes("what the staff are answered at /orders/17 shows what it was said to"));
+  // That orders have a page shows, and is no failure.
+  assert.ok(said(found, "warn").some((line) => line.includes("a stranger can tell that something is kept under /orders")));
+  // What the order shows is written nowhere.
+  assert.ok(!JSON.stringify(found).includes("A-1042"));
+
+  // One name that is not there is taken, and said to be one.
+  const one = await check({ ...asked, hasNot: ["/orders/990"] });
+  assert.equal(one.ok, true, JSON.stringify(one.lines, null, 1));
+  assert.ok(said(one, "note").some((line) => line.includes("one name that is not there")));
+  // A name that is not of the part, and something shown at no route
+  // that was named, are refused.
+  await assert.rejects(check({ ...asked, hasNot: ["/elsewhere/990"] }), TypeError);
+  await assert.rejects(check({ ...asked, shows: { "/orders/18": "B-2001" } }), TypeError);
+});
+
+test("the caller who is let in being answered with another order than the one asked for fails, where it is said what the order shows", async (t) => {
+  // The order's page takes any number of one's own for one order.
+  const here = await shop((who, order, response, orders) => {
+    if (!order || order.owner !== who) return no_order(response);
+    response.end(`order ${orders[18].reference}`);
+  });
+  t.after(here.close);
+  const asked = { url: here.url, under: "/orders", has: ["/orders/17"], hasNot: NO_ORDER_HAS, staff: OWNER, customer: OTHER, rounds: 6, timing: "off" };
+  // Not told what the order shows, any answer is taken for it.
+  assert.equal((await check(asked)).ok, true);
+  const found = await check({ ...asked, shows: { "/orders/17": "A-1042" } });
+  assert.equal(found.ok, false);
+  assert.deepEqual(said(found, "fail"), ["the staff are answered at /orders/17 (200), and not with what it was said to show: it is another answer than the one that was meant"]);
+});
+
+test("behind a wall for single orders only its owner is answered at one, however its address is written, and the check finds nothing that tells", async (t) => {
+  // The site's rule for a single order: its owner reads it. It says
+  // yes only to a path as the order's page reads it.
+  const may_read = (request) => {
+    const order = ORDERS[request.url.split("?")[0].match(/^\/orders\/(\d+)$/)?.[1]];
+    return order !== undefined && order.owner === request.headers.cookie;
+  };
+  const kept = walled({ match: /^\/orders\/[^/]+$/, allow: may_read, missing: no_page });
+  // The order's page serves any order to whoever is signed in, and the
+  // list of one's own orders is beside it.
+  const serves_anybody = (who, order, response) => {
+    if (!order) return no_order(response);
+    response.statusCode = who ? 200 : 401;
+    response.end(who ? `order ${order.reference}` : "sign in");
+  };
+  const here = await shop(serves_anybody, (request, response, next) =>
+    request.url === "/orders" ? response.end(request.headers.cookie ? "your orders" : "sign in") : kept(request, response, next),
+  );
+  t.after(here.close);
+  // Asked for exactly as it is written here, which no client that
+  // tidies an address would send.
+  const asked = (path, cookie) =>
+    new Promise((answered) => {
+      get(here.url + "/", { path, headers: cookie ? { cookie } : {} }, (answer) => {
+        let body = "";
+        answer.on("data", (piece) => (body += piece)).on("end", () => answered([answer.statusCode, body]));
+      });
+    });
+  const [alice, bob] = ["session=of-alice", "session=of-bob"];
+  // Each owner is answered with their own order. The other customer and
+  // a stranger are answered there as at a number no order has.
+  assert.deepEqual(await asked("/orders/17", alice), [200, "order A-1042"]);
+  assert.deepEqual(await asked("/orders/18", bob), [200, "order B-2001"]);
+  for (const caller of [bob, undefined]) assert.deepEqual(await asked("/orders/17", caller), await asked("/orders/990", caller));
+  assert.deepEqual(await asked("/orders/990", alice), await asked("/orders/990", bob));
+  // However the address is written, whoever may not read the order is
+  // told that nothing is there, and its owner is answered with that
+  // order or told the same.
+  for (const path of ["/Orders/17", "/orders//17", "/orders/17/", "/orders/17/items", "/orders/17;v=1", "/orders/18/../17", "/orders/18%2F..%2F17", "/orders/017"]) {
+    for (const caller of [bob, undefined]) assert.deepEqual(await asked(path, caller), [404, "no such page"], path);
+    const own = await asked(path, alice);
+    assert.ok(own[0] === 404 || (own[0] === 200 && own[1] === "order A-1042"), `${path}: ${own}`);
+  }
+  // The list is the site's, and not the wall's.
+  assert.deepEqual(await asked("/orders", alice), [200, "your orders"]);
+  // The check, both ways round.
+  for (const [record, staff, customer, shows] of [["/orders/17", OWNER, OTHER, "A-1042"], ["/orders/18", OTHER, OWNER, "B-2001"]]) {
+    const found = await check({ url: here.url, under: "/orders", has: [record], hasNot: NO_ORDER_HAS, shows: { [record]: shows }, staff, customer, rounds: 6, timing: "off" });
+    assert.equal(found.ok, true, JSON.stringify(found.lines, null, 1));
+  }
+  // With no wall the same shop fails: an order is served to whoever asks.
+  const open = await shop(serves_anybody);
+  t.after(open.close);
+  const found = await check({ url: open.url, under: "/orders", has: ["/orders/17"], hasNot: NO_ORDER_HAS, staff: OWNER, customer: OTHER, rounds: 6, timing: "off" });
+  assert.ok(said(found, "fail").includes("a customer is answered 200 at /orders/17: it is served to whoever asks, or a copy of the staff's answer is"));
+});
+
+test("what a route shows is held to every answer: a later one to the owner without it fails, and one to anybody else with it", async (t) => {
+  // The owner is answered with the order the first time, and with
+  // another order ever after: as where something between keeps one
+  // caller's answer for the next.
+  let asked_by_the_owner = 0;
+  const forgets = await shop((who, order, response, orders) => {
+    if (!order || order.owner !== who) return no_order(response);
+    response.end(`order ${(asked_by_the_owner += 1) === 1 ? order.reference : orders[18].reference}`);
+  });
+  t.after(forgets.close);
+  const asked = { under: "/orders", has: ["/orders/17"], hasNot: NO_ORDER_HAS, shows: { "/orders/17": "A-1042" }, staff: OWNER, customer: OTHER, rounds: 6, timing: "off" };
+  const later = await check({ ...asked, url: forgets.url });
+  assert.equal(later.ok, false);
+  assert.ok(said(later, "fail").includes("after a stranger asked, the staff are answered at /orders/17 (200), and not with what it was said to show"), JSON.stringify(said(later, "fail")));
+
+  // Whoever is kept out is answered alike at the order and at a number
+  // no order has, and each answer says what the order says.
+  const says_it_to_all = await shop((who, order, response, orders) => {
+    if (order && order.owner === who) return response.end(`order ${order.reference}`);
+    response.statusCode = 404;
+    response.setHeader("cache-control", "private, no-store");
+    response.end(`no such order; the newest is ${orders[17].reference}`);
+  });
+  t.after(says_it_to_all.close);
+  const told = await check({ ...asked, url: says_it_to_all.url });
+  assert.equal(told.ok, false);
+  const failed = said(told, "fail");
+  assert.ok(failed.includes("to a stranger an answer at /orders/17 says what the route was said to show: whoever is kept out is answered with it"), JSON.stringify(failed));
+  assert.ok(failed.includes("to a customer an answer at /orders/17 says what the route was said to show: whoever is kept out is answered with it"), JSON.stringify(failed));
+  assert.ok(!JSON.stringify(told).includes("A-1042"));
+});
+
+test("what a route shows needs a caller who is let in and words to look for, and a count of rounds is a whole number above nought", async (t) => {
+  const here = await shop((who, order, response) => {
+    if (!order || order.owner !== who) return no_order(response);
+    response.end(`order ${order.reference}`);
+  });
+  t.after(here.close);
+  const asked = { url: here.url, under: "/orders", has: ["/orders/17"], hasNot: NO_ORDER_HAS, customer: OTHER, rounds: 4, timing: "off" };
+  // With nobody to ask it of, nothing would be looked for.
+  await assert.rejects(check({ ...asked, shows: { "/orders/17": "A-1042" } }), TypeError);
+  // No words are in every answer.
+  await assert.rejects(check({ ...asked, staff: OWNER, shows: { "/orders/17": "" } }), TypeError);
+  for (const rounds of [0, Number.NaN, 2.5, -1]) await assert.rejects(check({ ...asked, staff: OWNER, rounds }), TypeError);
+  // A customer of whom nothing shows that the site takes what they
+  // send may be a stranger: it is said.
+  const unproven = await check({ ...asked, staff: OWNER });
+  assert.ok(said(unproven, "warn").includes("a customer was named and no route that a customer is answered at: nothing shows that what a customer sends is taken"));
+  const proven = await check({ ...asked, staff: OWNER, customerCan: "/account" });
+  assert.ok(!said(proven, "warn").some((line) => line.includes("a customer was named")));
+});
+
+// The command, run as a developer runs it: how it ended and what it
+// wrote. `sends` is what the callers send, as the environment has it.
+const COMMAND = fileURLToPath(new URL("../bin/check.js", import.meta.url));
+const run_as = (sends, ...words) =>
+  new Promise((ended) => {
+    // What whoever runs the tests has set for a caller is not the test's.
+    const { WALL_STAFF: _staff, WALL_CUSTOMER: _customer, ...ours } = process.env;
+    execFile(process.execPath, [COMMAND, ...words], { env: { ...ours, ...sends } }, (error, stdout, stderr) =>
+      ended({ code: error ? error.code : 0, stdout, stderr }),
+    );
+  });
+const run = (...words) => run_as({}, ...words);
 
 test("the command says how it is used, takes a word with its value in one, and says what a failure means", async (t) => {
   // Asked how it is used, it says so and that is no failure. Not told
@@ -426,6 +634,39 @@ test("the command says how it is used, takes a word with its value in one, and s
   // Told to leave that header out, it finds nothing that tells.
   const left_out = await run(...words, "--ignore", "X-Served-From");
   assert.equal(left_out.code, 0, left_out.stdout + left_out.stderr);
+});
+
+test("the command takes names that are not there, and what a route shows after the route", async (t) => {
+  // The order's page takes any number of one's own for one order.
+  const here = await shop((who, order, response, orders) => {
+    if (!order || order.owner !== who) return no_order(response);
+    response.end(`order ${orders[18].reference}`);
+  });
+  t.after(here.close);
+  const sends = { WALL_STAFF: OWNER, WALL_CUSTOMER: OTHER };
+  const words = [`--url=${here.url}`, "--under=/orders", "--has", "/orders/17", "--has-not", "/orders/990", "--has-not=/orders/991", "--rounds=6", "--timing=off"];
+  const untold = await run_as(sends, ...words);
+  assert.equal(untold.code, 0, untold.stdout + untold.stderr);
+  const told = await run_as(sends, ...words, "--shows", "A-1042");
+  assert.equal(told.code, 1, told.stdout + told.stderr);
+  assert.match(told.stdout, /FAIL {2}the staff are answered at \/orders\/17 \(200\), and not with what it was said to show/);
+  assert.ok(!told.stdout.includes("A-1042"));
+  // What is shown is said of a route: with none before it, it is of nothing.
+  const of_nothing = await run_as(sends, `--url=${here.url}`, "--under=/orders", "--shows", "A-1042", "--has", "/orders/17");
+  assert.equal(of_nothing.code, 2);
+  assert.match(of_nothing.stderr, /--has-not/);
+  // What follows a word is its value as it is written, though it begin
+  // as a word does: it is looked for, and is not there.
+  const begins_as_a_word = await run_as(sends, ...words, "--shows", "--ref=A-1042");
+  assert.equal(begins_as_a_word.code, 1, begins_as_a_word.stdout + begins_as_a_word.stderr);
+  // Nobody to ask it of, and a count of rounds that is none, are not
+  // told what to check.
+  const of_nobody = await run_as({ WALL_CUSTOMER: OTHER }, ...words, "--shows", "A-1042");
+  assert.equal(of_nobody.code, 2, of_nobody.stdout + of_nobody.stderr);
+  for (const rounds of ["0", "many"]) {
+    const none = await run_as(sends, `--url=${here.url}`, "--under=/orders", "--has", "/orders/17", "--rounds", rounds);
+    assert.equal(none.code, 2, none.stdout + none.stderr);
+  }
 });
 
 test("the README names the check of the version it is in", async () => {

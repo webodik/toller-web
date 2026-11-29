@@ -101,6 +101,9 @@ impl Wall {
     /// The test is tried on every place a path stands at, in its plain
     /// form (see [`plain`](crate::plain)): `/assets/app.js.map` for
     /// `/Assets//app.js.map`.
+    ///
+    /// The plain form is in small letters: a test that names a capital
+    /// letter fits nothing, and its wall keeps nothing.
     pub fn matching<T, A, D>(fits: T, allow: A) -> Self
     where
         T: Fn(&str) -> bool + Send + Sync + 'static,

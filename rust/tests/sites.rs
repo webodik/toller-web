@@ -7,7 +7,7 @@
 //! tests fetch and run nothing by themselves:
 //!
 //! ```sh
-//! SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.7 site-paths-check" cargo test --all-features -- --include-ignored
+//! SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.9 site-paths-check" cargo test --all-features -- --include-ignored
 //! ```
 #![cfg(any(feature = "axum", feature = "actix"))]
 
@@ -26,10 +26,33 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::process::Command;
 
-/// What the staff and a customer of the small sites send, as a site's
-/// sign-in would leave it in a cookie.
+/// What the staff and two customers of the small sites send, as a
+/// site's sign-in would leave it in a cookie.
 const STAFF: &str = "session=of-the-staff";
 const CUSTOMER: &str = "session=of-a-customer";
+const OTHER: &str = "session=of-another-customer";
+
+/// An order of each customer's: its number, whose it is, and what its
+/// page says.
+const ORDERS: [(&str, &str, &str); 2] = [("17", "customer", "A-1042"), ("18", "another", "B-2001")];
+
+/// Numbers that no order has.
+const NO_ORDERS: [&str; 2] = ["/orders/990001", "/orders/990002"];
+
+/// Other ways to write the address of one customer's order, and what
+/// lies below it. Whoever may not read the order is answered with it at
+/// none of them.
+const SPELLED_ORDERS: [&str; 9] = [
+    "/Orders/17",
+    "/orders//17",
+    "/orders/17/",
+    "/orders/17/items",
+    "/orders/17;v=1",
+    "/orders/18/../17",
+    "/orders/18%2F..%2F17",
+    "/orders/017",
+    "/orders/%31%37",
+];
 
 /// Two of the staff's routes that every small site has.
 const ROUTES: [&str; 2] = ["/admin/users", "/admin/export.csv"];
@@ -51,14 +74,45 @@ const SPELLED: [&str; 10] = [
     "/x/../admin/%2e%2e/users",
 ];
 
-/// Who a request's cookie makes its caller: the staff, a customer, or
-/// nobody.
+/// Who a request's cookie makes its caller: the staff, a customer,
+/// another customer, or nobody.
 fn who(cookie: Option<&[u8]>) -> &'static str {
     match cookie {
         Some(sent) if sent == STAFF.as_bytes() => "staff",
         Some(sent) if sent == CUSTOMER.as_bytes() => "customer",
+        Some(sent) if sent == OTHER.as_bytes() => "another",
         _ => "",
     }
+}
+
+/// Whether a place is a single order's, and not the list at /orders.
+fn single_order(place: &str) -> bool {
+    let below = place.strip_prefix("/orders/");
+    below.is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
+}
+
+/// What an order's page answers, or nothing where no order has the
+/// number. The weak spot of the small sites: it asks whether somebody is
+/// signed in, and not whose the order is.
+fn order_for(who: &str, number: &str) -> Option<(u16, String)> {
+    let (_, _, reference) = ORDERS.iter().find(|(has, _, _)| *has == number)?;
+    Some(match who {
+        "" => (401, "sign in".to_owned()),
+        _ => (200, format!("order {reference}")),
+    })
+}
+
+/// The site's rule for a single order: its owner reads it, and the
+/// staff. It says yes only to a path as the order's route reads it, so
+/// that any other spelling of one is kept from whoever may not read the
+/// order.
+fn may_read(who: &str, path: &str) -> bool {
+    let Some(number) = path.strip_prefix("/orders/") else {
+        return false;
+    };
+    let its =
+        |(has, owner, _): &(&str, &str, &str)| *has == number && (who == "staff" || who == *owner);
+    ORDERS.iter().any(its)
 }
 
 /// What a site answered a request with: the status, the body, and what
@@ -157,6 +211,109 @@ fn check(site: SocketAddr, staff: &str, customer: &str) -> (i32, String) {
     (ended.status.code().unwrap_or(-1), said.into_owned())
 }
 
+/// Runs the check at one customer's order, held against numbers no
+/// order has: its owner as the caller who is let in, the other customer
+/// as the one who is not.
+fn check_at_an_order(site: SocketAddr, number: &str, owner: &str, other: &str) -> (i32, String) {
+    let named = std::env::var("SITE_PATHS_CHECK").unwrap_or_default();
+    let mut command = named.split_whitespace();
+    let program = command
+        .next()
+        .expect("SITE_PATHS_CHECK names no command of the check");
+    let (_, _, reference) = ORDERS.iter().find(|(has, _, _)| *has == number).unwrap();
+    let mut run = Command::new(program);
+    run.args(command)
+        .args(["--url", &format!("http://{site}"), "--under", "/orders"])
+        .args(["--customer-can", "/account"])
+        .args(["--rounds", "8", "--timing", "warn"])
+        .args(["--has", &format!("/orders/{number}"), "--shows", reference])
+        .args(NO_ORDERS.iter().flat_map(|name| ["--has-not", name]))
+        .env("WALL_STAFF", format!("cookie: {owner}"))
+        .env("WALL_CUSTOMER", format!("cookie: {other}"));
+    let ended = run.output().expect("the check could not be run");
+    let said = String::from_utf8_lossy(&ended.stdout) + String::from_utf8_lossy(&ended.stderr);
+    (ended.status.code().unwrap_or(-1), said.into_owned())
+}
+
+/// What has to hold of any site behind a wall for single orders: only
+/// its owner and the staff are answered at one, and the list is the
+/// site's.
+fn keeps_single_orders(site: SocketAddr) {
+    // Another customer and a stranger are answered at an order as at a
+    // number no order has, and no cache between may keep it.
+    for caller in [Some(OTHER), None] {
+        let missing = asked(site, NO_ORDERS[0], caller);
+        assert_eq!(
+            (missing.status, &missing.caches, &missing.onward),
+            (404, &vec!["private, no-store".to_owned()], &vec![])
+        );
+        assert_eq!(asked(site, "/orders/17", caller), missing, "{caller:?}");
+    }
+    // Each owner is answered with their own order, and so are the staff.
+    for (path, caller, said) in [
+        ("/orders/17", CUSTOMER, "order A-1042"),
+        ("/orders/18", OTHER, "order B-2001"),
+        ("/orders/17", STAFF, "order A-1042"),
+    ] {
+        let order = asked(site, path, Some(caller));
+        assert_eq!((order.status, order.body.as_str()), (200, said), "{path}");
+    }
+    // The owner at a number no order has is answered as anybody is there.
+    assert_eq!(
+        asked(site, NO_ORDERS[0], Some(CUSTOMER)),
+        asked(site, NO_ORDERS[0], Some(OTHER))
+    );
+    // However an order's address is written, whoever may not read the
+    // order is told that nothing is there. Its owner and the staff are
+    // answered with that order or told the same: never with another
+    // order.
+    for path in SPELLED_ORDERS {
+        for caller in [Some(OTHER), None] {
+            let got = asked(site, path, caller);
+            assert!(
+                got.status == 404 && !got.body.contains("order "),
+                "{path}: {got:?}"
+            );
+        }
+        for caller in [CUSTOMER, STAFF] {
+            let got = asked(site, path, Some(caller));
+            let its_own = got.status == 200 && got.body == "order A-1042";
+            assert!(
+                (got.status == 404 || its_own) && !got.body.contains("B-2001"),
+                "{path}: {got:?}"
+            );
+        }
+    }
+    // The list of one's own orders is the site's, and not the wall's.
+    let list = asked(site, "/orders", Some(CUSTOMER));
+    assert_eq!((list.status, list.body.as_str()), (200, "your orders"));
+    assert_eq!(asked(site, "/orders", None).status, 401);
+}
+
+/// Behind a wall for single orders the check finds nothing that tells,
+/// whichever customer asks, and writes nothing an order says.
+fn passes_the_check_at_an_order(site: SocketAddr) {
+    for (number, owner, other) in [("17", CUSTOMER, OTHER), ("18", OTHER, CUSTOMER)] {
+        let (ended, said) = check_at_an_order(site, number, owner, other);
+        assert_eq!(ended, 0, "the check ended with {ended}:\n{said}");
+        let shown =
+            format!("what the staff are answered at /orders/{number} shows what it was said to");
+        assert!(said.contains(&shown), "{said}");
+        let (_, _, reference) = ORDERS.iter().find(|(has, _, _)| *has == number).unwrap();
+        assert!(!said.contains(reference), "{said}");
+    }
+}
+
+/// The check finds a site that serves an order to whoever asks.
+fn fails_the_check_at_an_order(site: SocketAddr) {
+    let (ended, said) = check_at_an_order(site, "17", CUSTOMER, OTHER);
+    let served = "a customer is answered 200 at /orders/17: it is served to whoever asks";
+    assert!(
+        ended == 1 && said.contains(served),
+        "the check ended with {ended}:\n{said}"
+    );
+}
+
 /// What has to hold of any site behind a wall: whoever is kept out is
 /// answered alike, there or not, and the rest of the site is as it was.
 fn keeps_its_part(site: SocketAddr, staff: &str, customer: &str) {
@@ -224,6 +381,7 @@ macro_rules! asks_the_check {
 mod on_axum {
     use std::net::SocketAddr;
 
+    use axum::extract::Path;
     use axum::http::header::{CACHE_CONTROL, COOKIE};
     use axum::http::request::Parts;
     use axum::http::{HeaderMap, StatusCode};
@@ -234,8 +392,9 @@ mod on_axum {
 
     use super::example_on_axum as example;
     use super::{
-        asked, fails_the_check, keeps_its_part, passes_the_check, signed_in, who, CUSTOMER, STAFF,
-        TOLD_APART,
+        asked, fails_the_check, fails_the_check_at_an_order, keeps_its_part, keeps_single_orders,
+        may_read, order_for, passes_the_check, passes_the_check_at_an_order, signed_in,
+        single_order, who, CUSTOMER, STAFF, TOLD_APART,
     };
 
     fn caller(headers: &HeaderMap) -> &'static str {
@@ -244,6 +403,26 @@ mod on_axum {
 
     async fn is_staff(request: Parts) -> bool {
         caller(&request.headers) == "staff"
+    }
+
+    /// The site's rule for a single order, asked with the path as the
+    /// order's route reads it.
+    async fn may_read_order(request: Parts) -> bool {
+        may_read(caller(&request.headers), request.uri.path())
+    }
+
+    async fn orders(headers: HeaderMap) -> Response {
+        match caller(&headers) {
+            "" => (StatusCode::UNAUTHORIZED, "sign in").into_response(),
+            _ => "your orders".into_response(),
+        }
+    }
+
+    async fn order(Path(number): Path<String>, headers: HeaderMap) -> Response {
+        match order_for(caller(&headers), &number) {
+            Some((status, said)) => (StatusCode::from_u16(status).unwrap(), said).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        }
     }
 
     async fn account(headers: HeaderMap) -> Response {
@@ -258,7 +437,7 @@ mod on_axum {
     async fn staff_only(headers: HeaderMap) -> Response {
         match caller(&headers) {
             "staff" => "rows".into_response(),
-            "customer" => (StatusCode::FORBIDDEN, "no").into_response(),
+            "customer" | "another" => (StatusCode::FORBIDDEN, "no").into_response(),
             _ => (StatusCode::UNAUTHORIZED, "no").into_response(),
         }
     }
@@ -281,6 +460,8 @@ mod on_axum {
             .route("/admin/users", get(staff_only))
             .route("/admin/export.csv", get(staff_only))
             .route("/admin/{tenant}/users", get(staff_only))
+            .route("/orders", get(orders))
+            .route("/orders/{number}", get(order))
     }
 
     /// Serves a site on a port of its own for as long as the tests run.
@@ -304,6 +485,13 @@ mod on_axum {
     /// any router is.
     fn walled() -> Router {
         Router::new().fallback_service(Wall::under("/admin", is_staff).around(routes()))
+    }
+
+    /// The same, with a wall for single orders around it, which asks
+    /// the site's rule for whose an order is.
+    fn walled_at_orders() -> Router {
+        let single_orders = Wall::matching(single_order, may_read_order);
+        Router::new().fallback_service(single_orders.around(walled()))
     }
 
     /// The site's own page answers in the part and outside it.
@@ -346,6 +534,24 @@ mod on_axum {
         fails_the_check(served(routes()));
     }
 
+    #[test]
+    fn behind_a_wall_for_single_orders_only_its_owner_and_the_staff_are_answered_at_one() {
+        keeps_single_orders(served(walled_at_orders()));
+    }
+
+    #[test]
+    #[ignore = asks_the_check!()]
+    fn behind_a_wall_for_single_orders_the_check_finds_nothing_that_tells_whichever_customer_asks()
+    {
+        passes_the_check_at_an_order(served(walled_at_orders()));
+    }
+
+    #[test]
+    #[ignore = asks_the_check!()]
+    fn with_no_wall_the_check_fails_at_an_order() {
+        fails_the_check_at_an_order(served(routes()));
+    }
+
     // The staff and a customer sign in with a name and a password, and
     // the wall's decision reads the session that the sign-in keeps.
     #[test]
@@ -384,8 +590,9 @@ mod on_actix {
 
     use super::example_on_actix as example;
     use super::{
-        asked, fails_the_check, keeps_its_part, passes_the_check, signed_in, who, CUSTOMER, STAFF,
-        TOLD_APART,
+        asked, fails_the_check, fails_the_check_at_an_order, keeps_its_part, keeps_single_orders,
+        may_read, order_for, passes_the_check, passes_the_check_at_an_order, signed_in,
+        single_order, who, CUSTOMER, STAFF, TOLD_APART,
     };
 
     fn caller(request: &HttpRequest) -> &'static str {
@@ -394,6 +601,27 @@ mod on_actix {
 
     async fn is_staff(request: HttpRequest) -> bool {
         caller(&request) == "staff"
+    }
+
+    /// The site's rule for a single order, asked with the path as the
+    /// order's route reads it.
+    async fn may_read_order(request: HttpRequest) -> bool {
+        may_read(caller(&request), request.path())
+    }
+
+    async fn orders(request: HttpRequest) -> HttpResponse {
+        match caller(&request) {
+            "" => HttpResponse::Unauthorized().body("sign in"),
+            _ => HttpResponse::Ok().body("your orders"),
+        }
+    }
+
+    async fn order(request: HttpRequest, number: web::Path<String>) -> HttpResponse {
+        match order_for(caller(&request), &number) {
+            Some((401, said)) => HttpResponse::Unauthorized().body(said),
+            Some((_, said)) => HttpResponse::Ok().body(said),
+            None => HttpResponse::NotFound().finish(),
+        }
     }
 
     async fn account(request: HttpRequest) -> HttpResponse {
@@ -408,7 +636,7 @@ mod on_actix {
     async fn staff_only(request: HttpRequest) -> HttpResponse {
         match caller(&request) {
             "staff" => HttpResponse::Ok().body("rows"),
-            "customer" => HttpResponse::Forbidden().body("no"),
+            "customer" | "another" => HttpResponse::Forbidden().body("no"),
             _ => HttpResponse::Unauthorized().body("no"),
         }
     }
@@ -426,7 +654,9 @@ mod on_actix {
             .route("/account", web::get().to(account))
             .route("/admin/users", web::get().to(staff_only))
             .route("/admin/export.csv", web::get().to(staff_only))
-            .route("/admin/{tenant}/users", web::get().to(staff_only));
+            .route("/admin/{tenant}/users", web::get().to(staff_only))
+            .route("/orders", web::get().to(orders))
+            .route("/orders/{number}", web::get().to(order));
     }
 
     /// The same routes, with the staff's in a scope of their own that a
@@ -447,6 +677,7 @@ mod on_actix {
     enum Site {
         Open,
         Walled,
+        WalledAtOrders,
         WalledWithItsOwnPage,
         WalledAroundAScope,
         TheExample,
@@ -463,11 +694,17 @@ mod on_actix {
                 // the application of each worker.
                 let wall = match site {
                     Site::Open | Site::WalledAroundAScope => Wall::matching(|_| false, is_staff),
-                    Site::Walled => Wall::under("/admin", is_staff),
+                    Site::Walled | Site::WalledAtOrders => Wall::under("/admin", is_staff),
                     Site::WalledWithItsOwnPage => {
                         Wall::under("/admin", is_staff).missing(|_| nothing_here())
                     }
                     Site::TheExample => Wall::under("/admin", example::is_staff),
+                };
+                // A wall for single orders, which asks the site's rule
+                // for whose an order is, or one that keeps nothing.
+                let single_orders = match site {
+                    Site::WalledAtOrders => Wall::matching(single_order, may_read_order),
+                    _ => Wall::matching(|_| false, is_staff),
                 };
                 let key = Key::generate();
                 let server = HttpServer::new(move || {
@@ -481,7 +718,9 @@ mod on_actix {
                         Site::TheExample => App::new().configure(example::routes),
                         _ => App::new().configure(routes),
                     };
-                    app.wrap(wall.clone()).wrap(example::sessions(&key))
+                    app.wrap(wall.clone())
+                        .wrap(single_orders.clone())
+                        .wrap(example::sessions(&key))
                 });
                 let server = server
                     .workers(2)
@@ -561,6 +800,24 @@ mod on_actix {
     #[ignore = asks_the_check!()]
     fn with_no_wall_the_check_fails() {
         fails_the_check(served(Site::Open));
+    }
+
+    #[test]
+    fn behind_a_wall_for_single_orders_only_its_owner_and_the_staff_are_answered_at_one() {
+        keeps_single_orders(served(Site::WalledAtOrders));
+    }
+
+    #[test]
+    #[ignore = asks_the_check!()]
+    fn behind_a_wall_for_single_orders_the_check_finds_nothing_that_tells_whichever_customer_asks()
+    {
+        passes_the_check_at_an_order(served(Site::WalledAtOrders));
+    }
+
+    #[test]
+    #[ignore = asks_the_check!()]
+    fn with_no_wall_the_check_fails_at_an_order() {
+        fails_the_check_at_an_order(served(Site::Open));
     }
 
     // The staff and a customer sign in with a name and a password, and

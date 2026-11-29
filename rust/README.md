@@ -135,7 +135,7 @@ decision keeps everybody out, your staff among them, so give it what
 one of the staff sends:
 
 ```sh
-WALL_STAFF="cookie: session=..." npx -p site-paths@0.1.7 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+WALL_STAFF="cookie: session=..." npx -p site-paths@0.1.9 site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
 ```
 
 The version is named so that what is given a session of your staff's
@@ -299,12 +299,95 @@ Your answers to the staff are yours to keep from caches, with
 `cache-control: private` or `no-store`. A cache in front of the site
 that keeps one gives it to whoever asks next, and never asks the wall.
 
+## A record that belongs to somebody
+
+A wall can stand before single records as it stands before a part: an
+order, an invoice, a file. It runs your application's own rule for who
+may read the record, before the record's route. A caller the rule
+turns away gets what your site answers for a record it does not have,
+so an order that is another's and a number no order has look the same.
+
+```rust,no_run
+use axum::extract::Path;
+use axum::http::request::Parts;
+use axum::{routing::get, Router};
+use site_paths::axum::Wall;
+
+/// Single orders, and not the list at /orders.
+fn single_order(place: &str) -> bool {
+    let below = place.strip_prefix("/orders/");
+    below.is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
+}
+
+/// Your application's rule for who may read an order.
+async fn may_read_order(request: &Parts, number: u64) -> bool {
+    // ... ask your store for the order and its owner in one question ...
+    let _ = (request, number);
+    false
+}
+
+async fn may_read(request: Parts) -> bool {
+    match request.uri.path().strip_prefix("/orders/").map(str::parse::<u64>) {
+        Some(Ok(number)) => may_read_order(&request, number).await,
+        _ => false,
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let routes = Router::new()
+        .route("/orders", get(|| async { "your orders" }))
+        .route("/orders/{number}", get(|Path(number): Path<u64>| async move { format!("order {number}") }));
+    let orders = Wall::matching(single_order, may_read);
+    let site = Router::new().fallback_service(orders.around(routes));
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:8080").await.unwrap();
+    axum::serve(listener, site).await.unwrap();
+}
+```
+
+`may_read_order` is the rule your application has for an order, asked
+here in one place before every route of one. The wall decides nothing
+of its own: a rule that is wrong is wrong here too. On actix-web the
+rule is given the `HttpRequest` and reads `request.path()`.
+
+- **The test is for single records.** `Wall::under("/orders", ...)`
+  with this rule would keep everybody from the list at `/orders` as
+  well.
+- **The rule is asked of every spelling, and of what lies below a
+  record.** `/Orders/17`, `/orders//17` and `/orders/17/items` all
+  come to it. Have it say yes only to a path it reads as your route
+  will, and read the number as the route does, as `parse::<u64>` does
+  above where the route takes `Path<u64>`: whatever else comes to it
+  is then kept from everybody, the order's owner too. A site with routes below a record, such as
+  `/orders/17/items`, has the rule read those as well.
+- **Have the rule say no where there is no record, and where nobody
+  is signed in.** A rule that compares the owner of an order that is
+  not there with a caller who is not signed in compares nothing with
+  nothing, and says yes. The check finds it where the two answers
+  differ: a stranger is then answered by your route at a number no
+  order has, and by the wall at an order.
+- **It asks your store at every request for a record,** let in or not.
+  Ask for the record and its owner in one question, so that an order
+  that is another's and a number no order has go the same way through
+  the store. The check measures whether the time tells.
+- **Whoever is signed out is answered as for a record that is not
+  there,** and is not sent to sign in: an answer that says "sign in"
+  at an order's address says that the order is there.
+- **A number in a request's body is not in its path.** The wall reads
+  paths. Run the same rule where the body is read.
+- **A list is your code's.** What `/orders` shows to whom is not the
+  wall's to decide.
+
+The check holds a record against a number that no record has, which
+you name, and is told what the record says:
+[the check, for a record](https://github.com/webodik/toller-web/tree/main/js#the-check).
+
 ## Options
 
 | | |
 | --- | --- |
 | `Wall::under(start, allow)` | A wall around what is under `start`, as a visitor asks for it: the path itself and everything below it, however a request spells it. `/` is the whole site |
-| `Wall::matching(fits, allow)` | In place of a start: a wall around the paths that fit your own test, a `Fn(&str) -> bool`, such as `\|place\| place.ends_with(".js.map")`. It is tried on every place a path stands at, in its plain form. With the `regex` crate, whose patterns take time in proportion to the path: `move \|place\| pattern.is_match(place)` |
+| `Wall::matching(fits, allow)` | In place of a start: a wall around the paths that fit your own test, a `Fn(&str) -> bool`, such as `\|place\| place.ends_with(".js.map")`. It is tried on every place a path stands at, in its plain form, which is in small letters: a test that names a capital letter fits nothing, and its wall keeps nothing. With the `regex` crate, whose patterns take time in proportion to the path: `move \|place\| pattern.is_match(place)` |
 | `allow` | Your decision, an `async fn` that is given the head of the request (`Parts` on axum, `HttpRequest` on actix-web) and answers `true` for a caller who is let in. It is not cut short, so give what it asks a time limit of its own. Where it panics, the request ends as any request whose handler panics, and nobody is let in |
 | `.missing(page)` | What answers a caller who is kept out, in place of the bare `404`: an `async fn` that is given the head of the request and returns a response. It is not your router: nothing that is kept out is passed on to it. Whatever it answers, the answer says that no cache may keep it |
 
@@ -393,10 +476,17 @@ Rust. The tests that have the check ask each site are left out unless
 they are asked for, and need Node.js:
 
 ```sh
-SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.7 site-paths-check" cargo test --all-features -- --include-ignored
+SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.9 site-paths-check" cargo test --all-features -- --include-ignored
 ```
 
 ## Changes
+
+**0.1.2.** The documents say more, and nothing in the wall is changed.
+The README says how a wall stands before single records, such as an
+order by its number, with your application's own rule for who may read
+one. And it says that the test given to `Wall::matching` sees a path in
+small letters: one that names a capital letter fits nothing, and its
+wall keeps nothing.
 
 **0.1.1.** A wall takes a little less of a request: a path that is
 written as it reads is read where it is, with no copy made of it.
